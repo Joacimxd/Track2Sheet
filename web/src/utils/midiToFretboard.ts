@@ -2,7 +2,6 @@ import type { MidiNote } from '../types'
 
 const STANDARD_LABELS = ['E', 'A', 'D', 'G', 'B', 'e']
 export const STRING_COLORS = ['#e0503a', '#f0b429', '#3f8fd2', '#e8843a', '#4fb286', '#d65aa0']
-export const STRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H']
 export const MAX_FRET = 22
 export const INLAY_FRETS = new Set([3, 5, 7, 9, 12, 15, 17, 19, 21])
 
@@ -40,18 +39,17 @@ export const EMPTY_TAB: FretboardTab = { notes: [], chords: [], solos: [], label
 interface DrumLane {
   label: string
   color: string
-  key: string
 }
 
 export const DRUM_LANES: DrumLane[] = [
-  { label: 'Hi-Hat', color: '#f0b429', key: 'A' },
-  { label: 'Tarola', color: '#e0503a', key: 'S' },
-  { label: 'Tom alto', color: '#3f8fd2', key: 'D' },
-  { label: 'Tom piso', color: '#4fb286', key: 'F' },
-  { label: 'Platillos', color: '#d65aa0', key: 'G' },
+  { label: 'Hi-Hat', color: '#f0b429' },
+  { label: 'Tarola', color: '#e0503a' },
+  { label: 'Tom alto', color: '#3f8fd2' },
+  { label: 'Tom piso', color: '#4fb286' },
+  { label: 'Platillos', color: '#d65aa0' },
 ]
 export const KICK_LANE = 5
-export const KICK = { label: 'Bombo', color: '#e8843a', key: 'J' }
+export const KICK = { label: 'Bombo', color: '#e8843a' }
 
 export interface DrumNote extends MidiNote {
   id: number

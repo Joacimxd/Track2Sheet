@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
-import { Keyboard } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { useCanvas } from '../hooks/useCanvas'
 import type { InstrumentId, ParsedMidi } from '../types'
 import { INSTRUMENT_LABEL } from '../types'
@@ -10,7 +9,6 @@ import {
   KICK_LANE,
   MAX_FRET,
   STRING_COLORS,
-  STRING_KEYS,
   type DrumNote,
   type FretboardTab,
   type FretNote,
@@ -19,7 +17,6 @@ import type { PianoNote } from '../utils/api'
 
 const LOOK_AHEAD = 2.8
 const DEPTH = 3.6
-const HIT_WINDOW = 0.12
 const MIN_VISIBLE_FRETS = 7
 
 const WHITE_OF_PC = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
@@ -52,26 +49,6 @@ interface Particle {
   color: string
 }
 
-interface Score {
-  hits: number
-  misses: number
-  streak: number
-  points: number
-}
-
-interface Popup {
-  x: number
-  y: number
-  text: string
-  color: string
-  size: number
-  life: number
-  max: number
-}
-
-const PERFECT_WINDOW = 0.05
-const EMPTY_SCORE: Score = { hits: 0, misses: 0, streak: 0, points: 0 }
-
 function rgb(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16)
   return [n >> 16, (n >> 8) & 255, n & 255]
@@ -99,93 +76,23 @@ function lowerBound(arr: readonly ({ time: number } | number)[], t: number) {
 
 export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi, getTime, playing }: Props) {
   const imgRef = useRef<HTMLImageElement>(null)
-  const [practice, setPractice] = useState(false)
-  const [score, setScore] = useState<Score>(EMPTY_SCORE)
 
   const fx = useRef({
     cam: { f0: 0, f1: 12 },
     snapCam: true,
     glow: [0, 0, 0, 0, 0, 0],
-    keyFlash: [0, 0, 0, 0, 0, 0],
-    judged: new Map<number, 'hit' | 'miss'>(),
     particles: [] as Particle[],
-    misses: [] as { x: number; y: number; life: number }[],
-    pendingHits: [] as { id: number; dt: number }[],
-    popups: [] as Popup[],
     lastNow: 0,
-    score: EMPTY_SCORE,
   })
 
-  const practiceRef = useRef(practice)
   useEffect(() => {
-    practiceRef.current = practice && instrument !== 'piano'
-  }, [practice, instrument])
-
-  const resetScore = () => {
-    fx.current.judged.clear()
-    fx.current.score = EMPTY_SCORE
-    fx.current.popups = []
-    setScore(fx.current.score)
-  }
-
-  useEffect(() => {
-    fx.current.judged.clear()
-    fx.current.score = EMPTY_SCORE
-    fx.current.popups = []
     fx.current.snapCam = true
   }, [tab, drumNotes, pianoNotes, instrument])
-
-  const judge = (id: number, result: 'hit' | 'miss', points = 0) => {
-    const f = fx.current
-    f.judged.set(id, result)
-    const s = f.score
-    f.score =
-      result === 'hit'
-        ? { hits: s.hits + 1, misses: s.misses, streak: s.streak + 1, points: s.points + points }
-        : { hits: s.hits, misses: s.misses + 1, streak: 0, points: s.points }
-    setScore(f.score)
-  }
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
-      const t = e.target
-      if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return
-      if (instrument === 'piano') return
-      const key = e.key.toUpperCase()
-      const idx = instrument === 'guitar' ? STRING_KEYS.indexOf(key) : key === KICK.key ? KICK_LANE : DRUM_LANES.findIndex((l) => l.key === key)
-      if (idx < 0) return
-      const f = fx.current
-      f.keyFlash[idx] = 1
-      if (!practiceRef.current) return
-      const now = getTime()
-      const list: { id: number; time: number; lane: number }[] =
-        instrument === 'guitar' ? tab.notes.map((n) => ({ id: n.id, time: n.time, lane: n.string })) : drumNotes.map((n) => ({ id: n.id, time: n.time, lane: n.lane }))
-      let best: { id: number; dt: number } | null = null
-      for (let i = lowerBound(list, now - HIT_WINDOW); i < list.length && list[i].time <= now + HIT_WINDOW; i++) {
-        const n = list[i]
-        if (n.lane !== idx || f.judged.has(n.id)) continue
-        const dt = Math.abs(n.time - now)
-        if (!best || dt < best.dt) best = { id: n.id, dt }
-      }
-      if (best) {
-        judge(best.id, 'hit', best.dt <= PERFECT_WINDOW ? 150 : 100)
-        f.pendingHits.push(best)
-        f.glow[idx] = 1
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [instrument, tab, drumNotes, getTime])
 
   const canvasRef = useCanvas((ctx, w, h, dt) => {
     const f = fx.current
     const now = getTime()
-    if (now < f.lastNow - 0.05) {
-      f.judged.clear()
-      f.particles = []
-      f.misses = []
-    }
+    if (now < f.lastNow - 0.05) f.particles = []
     const prevNow = f.lastNow
     f.lastNow = now
     if (Math.abs(now - prevNow) > 0.3) f.snapCam = true
@@ -288,24 +195,8 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       ctx.restore()
     }
 
-    const missCheck = <T extends { id: number; time: number }>(
-      notes: T[],
-      where: (n: T) => { x: number; y: number },
-      onMiss?: (n: T, at: { x: number; y: number }) => void,
-    ) => {
-      if (!practiceRef.current) return
-      for (let i = lowerBound(notes, now - HIT_WINDOW - 0.5); i < notes.length && notes[i].time < now - HIT_WINDOW; i++) {
-        const n = notes[i]
-        if (f.judged.has(n.id)) continue
-        judge(n.id, 'miss')
-        const at = where(n)
-        f.misses.push({ ...at, life: 0.6 })
-        onMiss?.(n, at)
-      }
-    }
-    const popup = (x: number, y: number, text: string, color: string, size: number, life = 0.8) => f.popups.push({ x, y, text, color, size, life, max: life })
     const crossed = <T extends { time: number }>(notes: T[], fire: (n: T) => void) => {
-      if (practiceRef.current || !playing || now <= prevNow || now - prevNow > 0.25) return
+      if (!playing || now <= prevNow || now - prevNow > 0.25) return
       for (let i = lowerBound(notes, prevNow); i < notes.length && notes[i].time <= now; i++) fire(notes[i])
     }
 
@@ -417,7 +308,7 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       for (let s = 0; s < 6; s++) {
         const y = stringY(s)
         const color = STRING_COLORS[s]
-        const g = Math.max(f.glow[s], f.keyFlash[s] * 0.6)
+        const g = f.glow[s]
         ctx.strokeStyle = g > 0.05 ? shade(color, 0.35 * g) : color
         ctx.lineWidth = 3.6 - s * 0.4 + g * 2.5
         ctx.beginPath()
@@ -463,7 +354,6 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
         const sustain = n.duration > 0.3 && !n.muted
         const past = n.time < now
         if (past && !(sustain && endT > now) && now - n.time > 0.12) continue
-        if (practiceRef.current && f.judged.get(n.id) === 'miss') continue
         const color = STRING_COLORS[n.string]
         const d = Math.max(0, depthOf(n.time))
         const x = fretCenter(n.fret)
@@ -512,9 +402,9 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       ctx.font = `600 ${Math.max(11, gap * 0.62)}px "Barlow Condensed", sans-serif`
       for (let s = 0; s < 6; s++) {
         ctx.fillStyle = 'rgba(14,15,18,0.75)'
-        ctx.fillRect(0, stringY(s) - gap * 0.42, practiceRef.current ? gap * 1.9 : gap * 0.95, gap * 0.84)
+        ctx.fillRect(0, stringY(s) - gap * 0.42, gap * 0.95, gap * 0.84)
         ctx.fillStyle = STRING_COLORS[s]
-        ctx.fillText(practiceRef.current ? `${tab.labels[s]} ${STRING_KEYS[s]}` : tab.labels[s], 12, stringY(s) + 1)
+        ctx.fillText(tab.labels[s], 12, stringY(s) + 1)
       }
 
       if (tab.solos.some((s) => s.start <= now && now <= s.end)) {
@@ -543,11 +433,6 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
         f.glow[n.string] = 1
         if (!n.muted) spark(at(n).x, at(n).y, STRING_COLORS[n.string], 10)
       })
-      missCheck(notes, at)
-      for (const { id } of f.pendingHits.splice(0)) {
-        const n = notes[id]
-        if (n) spark(at(n).x, at(n).y, STRING_COLORS[n.string], 18)
-      }
     } else if (instrument === 'piano') {
       const notes = pianoNotes
       const hitY = h * 0.72
@@ -723,7 +608,7 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       const laneW = (right - left) / DRUM_LANES.length
       const laneX = (i: number) => left + (i + 0.5) * laneW
       const laneColor = (lane: number) => (lane === KICK_LANE ? KICK.color : DRUM_LANES[lane].color)
-      const kickGlow = Math.max(f.glow[KICK_LANE], f.keyFlash[KICK_LANE] * 0.6)
+      const kickGlow = f.glow[KICK_LANE]
 
       const noteH = h * 0.035 * 0.82
       const floorY = hitY + h * 0.04
@@ -758,7 +643,6 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       for (let i = end - 1; i >= start; i--) {
         const n = notes[i]
         if (n.time < now - 0.12) continue
-        if (practiceRef.current && f.judged.get(n.id) === 'miss') continue
         const d = Math.max(0, depthOf(n.time))
         const past = n.time < now
         const alpha = past ? Math.max(0, 1 - (now - n.time) / 0.12) : 1
@@ -782,18 +666,14 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
           ctx.ellipse(fl.x, fl.y, noteW * 0.38 * p.p, 3 * p.p + 1, 0, 0, Math.PI * 2)
           ctx.fill()
         }
-        block(p.x, p.y, noteW * p.p, noteH * p.p, color, {
-          label: practiceRef.current ? DRUM_LANES[n.lane].key : undefined,
-          alpha,
-          glow: near,
-        })
+        block(p.x, p.y, noteW * p.p, noteH * p.p, color, { alpha, glow: near })
       }
 
       ctx.strokeStyle = kickGlow > 0.05 ? shade(KICK.color, 0.3 * kickGlow) : 'rgba(242,239,233,0.85)'
       ctx.lineWidth = 3 + kickGlow * 3
       line(left, hitY, right, hitY)
       DRUM_LANES.forEach((lane, i) => {
-        const g = Math.max(f.glow[i], f.keyFlash[i] * 0.6)
+        const g = f.glow[i]
         const tw = noteW * 1.1
         const th = noteH * 1.15
         ctx.strokeStyle = g > 0.05 ? shade(lane.color, 0.45 * g) : rgba(lane.color, 0.7)
@@ -815,14 +695,14 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       ctx.fillStyle = stage
       ctx.fillRect(0, floorY, w, h - floorY)
       const labelSize = Math.min(20, h * 0.032)
-      const label = (text: string, key: string, color: string, x: number, y: number) => {
+      const label = (text: string, color: string, x: number, y: number) => {
         ctx.font = `600 ${labelSize}px "Barlow Condensed", sans-serif`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.lineJoin = 'round'
         ctx.lineWidth = 4
         ctx.strokeStyle = 'rgba(14,15,18,0.9)'
-        const t = practiceRef.current ? `${text.toUpperCase()} · ${key}` : text.toUpperCase()
+        const t = text.toUpperCase()
         ctx.strokeText(t, x, y)
         ctx.fillStyle = color
         ctx.fillText(t, x, y)
@@ -917,7 +797,7 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
         ctx.beginPath()
         ctx.arc(cx, cy, R * 0.74 + bump, 0, Math.PI * 2)
         ctx.stroke()
-        label(KICK.label, KICK.key, KICK.color, cx, cy - R * 0.5)
+        label(KICK.label, KICK.color, cx, cy - R * 0.5)
       }
       const kit: { lane: number; kind: 'cymbal' | 'drum'; y: number; r: number }[] = [
         { lane: 0, kind: 'cymbal', y: rowHi, r: padR * 1.05 },
@@ -928,10 +808,10 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
       ]
       for (const pad of kit) {
         const lane = DRUM_LANES[pad.lane]
-        const g = Math.max(f.glow[pad.lane], f.keyFlash[pad.lane] * 0.6)
+        const g = f.glow[pad.lane]
         const x = laneX(pad.lane)
         const bottom = pad.kind === 'cymbal' ? cymbal(x, pad.y, pad.r, lane.color, g) : drum(x, pad.y, pad.r, lane.color, g)
-        label(lane.label, lane.key, lane.color, x, Math.min(h - labelSize * 0.7, bottom + labelSize * 0.8))
+        label(lane.label, lane.color, x, Math.min(h - labelSize * 0.7, bottom + labelSize * 0.8))
       }
 
       const at = (n: DrumNote) => ({ x: n.lane === KICK_LANE ? w / 2 : laneX(n.lane), y: hitY })
@@ -939,21 +819,6 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
         f.glow[n.lane] = 1
         spark(at(n).x, at(n).y, laneColor(n.lane), n.lane === KICK_LANE ? 6 : 12)
       })
-      const bannerY = hitY - h * 0.13
-      const banner = (text: string, color: string) => {
-        f.popups = f.popups.filter((p) => p.y !== bannerY)
-        popup(w / 2, bannerY, text, color, Math.min(44, h * 0.065), 0.6)
-      }
-      missCheck(notes, at, () => banner('FALLO', '#e0503a'))
-      for (const { id, dt: off } of f.pendingHits.splice(0)) {
-        const n = notes[id]
-        if (!n) continue
-        const p = at(n)
-        const perfect = off <= PERFECT_WINDOW
-        spark(p.x, p.y, laneColor(n.lane), 18)
-        popup(p.x, p.y - laneW * 0.12, perfect ? '+150' : '+100', '#f2efe9', Math.min(30, h * 0.045))
-        banner(perfect ? '¡PERFECTO!' : '¡BIEN!', perfect ? '#f0b429' : '#f2efe9')
-      }
     }
 
     f.particles = f.particles.filter((pt) => (pt.life -= dt) > 0)
@@ -967,45 +832,11 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
     }
     ctx.globalAlpha = 1
     ctx.shadowBlur = 0
-    f.misses = f.misses.filter((m) => (m.life -= dt) > 0)
-    ctx.strokeStyle = '#e0503a'
-    ctx.lineCap = 'round'
-    for (const m of f.misses) {
-      const s = 10 + (0.6 - m.life) * 22
-      ctx.globalAlpha = Math.min(1, m.life * 2)
-      ctx.lineWidth = 4
-      line(m.x - s, m.y - s, m.x + s, m.y + s)
-      line(m.x + s, m.y - s, m.x - s, m.y + s)
-    }
-    ctx.globalAlpha = 1
-    ctx.lineCap = 'butt'
-    f.popups = f.popups.filter((pp) => (pp.life -= dt) > 0)
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.lineJoin = 'round'
-    for (const pp of f.popups) {
-      const age = pp.max - pp.life
-      const scale = 1 + Math.max(0, 0.12 - age) * 3
-      ctx.globalAlpha = Math.min(1, pp.life * 3)
-      ctx.font = `600 ${Math.round(pp.size * scale)}px "Barlow Condensed", sans-serif`
-      const y = pp.y - age * 50
-      ctx.lineWidth = 5
-      ctx.strokeStyle = 'rgba(14,15,18,0.9)'
-      ctx.strokeText(pp.text, pp.x, y)
-      ctx.fillStyle = pp.color
-      ctx.fillText(pp.text, pp.x, y)
-    }
-    ctx.globalAlpha = 1
-    ctx.lineJoin = 'miter'
 
     const decay = Math.exp(-dt * 5)
-    for (let i = 0; i < 6; i++) {
-      f.glow[i] *= decay
-      f.keyFlash[i] *= Math.exp(-dt * 8)
-    }
+    for (let i = 0; i < 6; i++) f.glow[i] *= decay
   })
 
-  const total = score.hits + score.misses
   const hasNotes = instrument === 'guitar' ? tab.notes.length > 0 : instrument === 'piano' ? pianoNotes.length > 0 : drumNotes.length > 0
 
   return (
@@ -1031,27 +862,6 @@ export function FretboardHighway({ instrument, tab, drumNotes, pianoNotes, midi,
           ))}
         </div>
       )}
-
-      <div className={`absolute top-2 right-3 flex items-center gap-2 text-xs font-semibold ${instrument === 'piano' ? 'hidden' : ''}`}>
-        {practice && (
-          <span className="rounded-md bg-stage/85 px-2.5 py-1.5 font-cond text-sm text-ink">
-            {score.points} pts · {score.hits}/{total} · racha {score.streak}
-          </span>
-        )}
-        <button
-          onClick={() => {
-            setPractice((p) => !p)
-            resetScore()
-          }}
-          aria-pressed={practice}
-          title={instrument === 'guitar' ? 'Toca las cuerdas con A S D F G H' : 'Pads con A S D F G, bombo con J'}
-          className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 transition active:scale-[0.97] ${
-            practice ? 'bg-ink text-stage' : 'bg-control/90 text-ink-2 hover:text-ink'
-          }`}
-        >
-          <Keyboard className="h-4 w-4" /> {practice ? 'Teclado activo' : 'Tocar con teclado'}
-        </button>
-      </div>
 
       {!hasNotes && (
         <div className="pointer-events-none absolute inset-x-0 top-[30%] flex justify-center">

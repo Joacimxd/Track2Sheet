@@ -113,7 +113,7 @@ guitarra (y al revés), así que se quitan las notas que el stem del otro instru
 | `src/utils/midiToFretboard.ts` | Tipos de la tablatura y carriles de la batería (qué nota MIDI va a qué pad) |
 | `src/utils/demoSong.ts`, `drumLoop.ts` | La canción demo que aparece al abrir la app |
 | `src/utils/format.ts` | Formato `mm:ss` |
-| `src/components/FretboardHighway.tsx` | El canvas: diapasón, batería o teclado con las notas que vienen, y el modo práctica con puntos |
+| `src/components/FretboardHighway.tsx` | El canvas: diapasón, batería o teclado de piano con las notas que vienen |
 | `src/components/PlayerBar.tsx` | Barra superior: reproducir, posición, velocidad, canción, instrumento, lead/rítmica |
 | `src/components/RightPanel.tsx` | Panel de pistas: mute, solo, volumen, medidores y cargar archivos |
 | `src/components/YoutubeUrlBar.tsx` | Campo del link de YouTube con los pasos del proceso |
@@ -121,8 +121,7 @@ guitarra (y al revés), así que se quitan las notas que el stem del otro instru
 | `src/hooks/useCanvas.ts` | Bucle de dibujo del canvas a la resolución de la pantalla |
 | `src/types.ts` | Tipos y constantes compartidas (stems, instrumentos, colores) |
 
-**Controles:** `Espacio` reproduce o pausa. En modo práctica, guitarra con `A S D F G H` (cuerdas
-E A D G B e) y batería con `A S D F G` (pads) y `J` (bombo). Arrastra stems (.wav/.mp3) y .mid a la
+**Controles:** `Espacio` reproduce o pausa. Arrastra stems (.wav/.mp3) y .mid a la
 ventana para cargar una canción tuya: se asignan por nombre (`guitar`, `drums`, `bass`, `piano`,
 `vocals`, `other`).
 

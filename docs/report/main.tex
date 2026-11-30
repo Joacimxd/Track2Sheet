@@ -4,6 +4,7 @@
 \usepackage[margin=2.5cm]{geometry}
 \usepackage{booktabs,tabularx,multirow,array}
 \usepackage{graphicx}
+\usepackage{float}
 \usepackage{amsmath,amssymb}
 \usepackage{xcolor}
 \usepackage{tikz}
@@ -39,10 +40,11 @@ traducirlo a algo que se pueda leer. song2game automatiza ese proceso: recibe un
 YouTube, descarga el audio, lo separa en seis pistas (voz, batería, bajo, guitarra, piano y otros)
 con BS-RoFormer SW, transcribe la mezcla a MIDI con MuScriptor large ---un \emph{Transformer}
 de 1{,}4 mil millones de parámetros--- y convierte ese MIDI en tablatura de guitarra, piano
-repartido por manos y carriles de batería, que se practican como un juego encima de las pistas
-reales. El diseño original preveía un modelo especializado por instrumento; para la batería, el
+repartido por manos y carriles de batería, que se siguen como en un juego de ritmo encima de las
+pistas reales. El diseño original preveía un modelo especializado por instrumento; para la batería, el
 \emph{nivel~1} era la red convolucional-recurrente de ADTOF, de menos de medio millón de parámetros.
-Este reporte documenta ese nivel~1 tal como se evaluó en el cuaderno del proyecto y lo compara con
+Este reporte documenta ese nivel~1 y su extensión, el nivel~2, tal como se evaluaron en el cuaderno
+del proyecto, y compara el nivel~1 con
 el modelo que el sistema usa, con la misma métrica, sobre las 23 canciones de MDB-Drums y en tres
 condiciones de entrada. La evaluación reproduce exactamente las cifras del cuaderno ($F_1=0{,}742$
 en sus 7 canciones de prueba) y muestra que, sobre la pista de batería separada por BS-RoFormer,
@@ -88,7 +90,8 @@ para batería, qué pieza del kit suena en cada golpe.
 
 El objetivo es construir un sistema de punta a punta que, a partir de un enlace de YouTube, entregue
 las pistas separadas y una transcripción practicable de guitarra, piano y batería, sincronizada con el
-audio original y presentada como un juego de ritmo. Queda fuera del alcance generar partituras en
+audio original y presentada como en un juego de ritmo, con las notas bajando hacia una línea al compás de
+la canción. Queda fuera del alcance generar partituras en
 notación tradicional, transcribir la voz, funcionar en tiempo real y entrenar modelos grandes desde
 cero.
 
@@ -96,7 +99,8 @@ Las contribuciones del trabajo son: (1) un flujo completo ---descarga, separaci�
 post-proceso--- que corre en un contenedor Docker sin GPU; (2) un esquema de \emph{tres pasadas} de
 MuScriptor condicionadas por instrumento, con eliminación de notas que otra pista explica mejor;
 (3) un post-proceso de guitarra y piano basado en reglas físicas y programación dinámica; (4) la
-evaluación del modelo de batería de nivel~1 (ADTOF) sobre tres conjuntos de datos, y (5) una
+evaluación de los modelos de batería de nivel~1 (ADTOF) y nivel~2 (ajuste con cabeza de intensidad) sobre
+tres conjuntos de datos, y (5) una
 comparación controlada entre ese modelo y MuScriptor, que revisa la decisión de arquitectura.
 
 % ======================================================================
@@ -228,7 +232,10 @@ ataques de pocos milisegundos, se analiza con STFT, y la CQT se usa en este proy
 energía de las notas de guitarra y piano.
 
 \subsection{Bloques de las redes neuronales}
-Los tres modelos del proyecto combinan cuatro bloques. Las \textbf{convoluciones 2D} deslizan un filtro
+\label{sec:bloques}
+Las tres redes del proyecto se construyen con un repertorio pequeño de bloques, pero \emph{no} usan los
+mismos: cada una toma los que sirven a su tarea. Aquí se explican los cuatro bloques por separado, y la
+tabla~\ref{tab:bloques} indica cuál usa cada modelo. Las \textbf{convoluciones 2D} deslizan un filtro
 pequeño sobre el espectrograma y reconocen formas locales, como el ataque de un golpe. Las \textbf{redes
 recurrentes} leen la secuencia cuadro por cuadro y mantienen un estado; la unidad con compuertas (GRU)
 lo actualiza así:
@@ -247,6 +254,28 @@ información de todas las demás según su parecido:
 donde la máscara $M$ puede impedir mirar el futuro (atención causal). Por último, una \textbf{máscara
 espectral} es una matriz del tamaño del espectrograma que, multiplicada por él, deja pasar solo la parte
 que pertenece a un instrumento.
+
+\begin{table}[!htbp]
+\centering
+\caption{Qué bloques usa cada modelo. Los tres parten de un espectrograma, pero solo la CRNN de ADTOF usa
+convoluciones y recurrencia, y solo BS-RoFormer SW produce máscaras.}
+\label{tab:bloques}
+\small
+\begin{tabularx}{\linewidth}{lLLL}
+\toprule
+\textbf{Bloque} & \textbf{BS-RoFormer SW} & \textbf{MuScriptor} & \textbf{CRNN de ADTOF} \\
+\midrule
+Convolución 2D & No: cada banda se proyecta con un perceptrón & No: el espectrograma Mel se proyecta a la dimensión del modelo & \textbf{Sí}: dos bloques reconocen la forma de cada golpe \\
+GRU & No & No & \textbf{Sí}: tres GRU bidireccionales dan el contexto rítmico \\
+Atención & \textbf{Sí}, sin máscara, alternando tiempo y bandas & \textbf{Sí}, causal: cada símbolo solo mira los anteriores & No \\
+Máscara espectral & \textbf{Sí}: es su salida & No: escribe símbolos & No: da probabilidades por cuadro \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+En resumen, BS-RoFormer SW y MuScriptor son los dos \emph{Transformers}, pero el primero usa la atención
+para estimar máscaras sobre el audio y el segundo para escribir notas como texto. La CRNN de ADTOF es la
+única que no usa atención: es una red convolucional-recurrente, mucho más pequeña.
 
 \subsection{Programación dinámica (Viterbi)}
 Varias decisiones del post-proceso ---si un golpe de guitarra es acorde o notas sueltas, qué digitación
@@ -279,27 +308,8 @@ clases y da a los toms, que son escasos, el mismo peso que al bombo.
 
 El sistema descansa en tres redes neuronales con papeles distintos: BS-RoFormer SW separa la canción
 en pistas, MuScriptor la transcribe a MIDI y la CRNN de ADTOF es el modelo de batería del diseño
-original, evaluado y comparado en este trabajo. La tabla~\ref{tab:modelos} los resume y las
-subsecciones explican cómo funciona cada uno.
-
-\begin{table}[ht]
-\centering
-\caption{Los tres modelos del proyecto.}
-\label{tab:modelos}
-\small
-\begin{tabularx}{\linewidth}{lLLL}
-\toprule
-& \textbf{BS-RoFormer SW} & \textbf{MuScriptor large} & \textbf{CRNN de ADTOF} \\
-\midrule
-Tarea & Separar 6 pistas & Transcribir a notas (varios instrumentos) & Detectar golpes de batería (5 clases) \\
-Arquitectura & \emph{Transformers} sobre bandas y tiempo, máscaras & \emph{Transformer} solo decodificador & Convoluciones + GRU bidireccional \\
-Entrada & Mezcla estéreo 44{,}1~kHz & Mono 16~kHz, fragmentos de 5~s & Mono 44{,}1~kHz, 84 bandas \\
-Parámetros & Decenas de millones & $\sim$1{,}4 mil millones & 449\,741 \\
-Pesos & 0{,}7~GB, CC~BY-NC-SA & 2{,}7~GB (fp16), CC~BY-NC & 3{,}6~MB \\
-Papel & En producción & En producción & Nivel~1 del diseño; evaluado \\
-\bottomrule
-\end{tabularx}
-\end{table}
+original, evaluado y comparado en este trabajo. Las subsecciones explican cómo funciona cada uno, y la
+última los pone lado a lado.
 
 \subsection{BS-RoFormer SW: separación en seis pistas}
 BS-RoFormer (\emph{Band-Split RoPE Transformer})~\cite{lu2023bsroformer} es un separador que trabaja en
@@ -364,8 +374,7 @@ veces la duración del audio, y en Docker sin GPU, más de una hora por canción
 
 \subsection{CRNN de ADTOF: el modelo de batería de nivel~1}
 \label{sec:adtof}
-El modelo de batería del diseño original, trabajado por Alan García Jiménez en el cuaderno
-\texttt{notebooks/drums\_level1.ipynb}, es la \emph{Frame RNN} de ADTOF~\cite{zehren2023adtof}: la
+El modelo de batería del diseño original es la \emph{Frame RNN} de ADTOF~\cite{zehren2023adtof}: la
 arquitectura de Vogl et al.~\cite{vogl2017} reentrenada con 359~h de música real anotada por jugadores de
 juegos de ritmo, en su versión para PyTorch~\cite{riley_adtofpytorch}. A diferencia de MuScriptor, no
 genera símbolos: produce, para cada cuadro de 10~ms, la probabilidad de que en ese instante empiece un
@@ -419,18 +428,51 @@ con $\tau$ = 0{,}22 (bombo), 0{,}24 (caja), 0{,}32 (toms), 0{,}22 (hi-hat) y 0{,
 100~ms. Las cinco clases juntan piezas: la caja incluye \emph{rimshot} y \emph{cross-stick}, el hi-hat
 abierto y cerrado, y los platillos \emph{crash} y \emph{ride}.
 
-\paragraph{Nivel~2.} El diseño preveía un segundo nivel: la misma red con una cabeza adicional que
-predice la intensidad de cada golpe (605 parámetros más), ajustada con una mezcla de MDB-Drums, ENST-Drums
-y E-GMD. El cuaderno implementa ese entrenamiento (muestreo balanceado de 50~\% E-GMD y 25~\% de cada
-dataset real, pérdida $L = L_{\text{onset}} + \lambda L_{\text{velocity}}$, dos etapas con la parte
-convolucional primero congelada), pero no se llegó a ejecutar.
+\paragraph{Nivel~2.} El diseño prevé un segundo nivel: la misma red, inicializada con los pesos de
+ADTOF, con una cabeza adicional ---una capa lineal de 120 a 5, 605 parámetros--- que predice la intensidad
+de cada golpe, y ajustada con la mezcla de MDB-Drums, ENST-Drums y E-GMD. El entrenamiento usa ventanas
+de 4~s con muestreo balanceado (50~\% E-GMD y 25~\% de cada dataset real, para que E-GMD, con más horas,
+no domine), la pérdida
+\begin{equation}
+L = L_{\text{onset}} + \lambda\,L_{\text{velocity}},
+\end{equation}
+donde $L_{\text{onset}}$ es entropía cruzada binaria con más peso en los cuadros con golpe (la raíz del
+cociente negativos/positivos) y $L_{\text{velocity}}$ es el error cuadrático de la intensidad, calculado
+solo en E-GMD, el único dataset que la anota. Tiene dos etapas: primero con la parte convolucional
+congelada y después con toda la red y una tasa de aprendizaje tres veces menor. Al final se recalibran los
+umbrales de cada clase en validación. Sus resultados están en la sección~\ref{sec:nivel2}.
+
+\subsection{Los tres modelos lado a lado}
+La tabla~\ref{tab:modelos} reúne lo visto en esta sección. Los tres modelos difieren en casi todo: la
+tarea, la arquitectura (tabla~\ref{tab:bloques}), la entrada y, sobre todo, el tamaño, que va de medio
+millón a 1{,}4 mil millones de parámetros. Esa diferencia de tamaño es la que hace interesante la
+comparación de la sección~\ref{sec:resultados}.
+
+\begin{table}[H]
+\centering
+\caption{Los tres modelos del proyecto.}
+\label{tab:modelos}
+\small
+\begin{tabularx}{\linewidth}{lLLL}
+\toprule
+& \textbf{BS-RoFormer SW} & \textbf{MuScriptor large} & \textbf{CRNN de ADTOF} \\
+\midrule
+Tarea & Separar 6 pistas & Transcribir a notas (varios instrumentos) & Detectar golpes de batería (5 clases) \\
+Arquitectura & \emph{Transformers} sobre bandas y tiempo, máscaras & \emph{Transformer} solo decodificador & Convoluciones + GRU bidireccional \\
+Entrada & Mezcla estéreo 44{,}1~kHz & Mono 16~kHz, fragmentos de 5~s & Mono 44{,}1~kHz, 84 bandas \\
+Parámetros & Decenas de millones & $\sim$1{,}4 mil millones & 449\,741 (450\,346 con la cabeza del nivel~2) \\
+Pesos & 0{,}7~GB, CC~BY-NC-SA & 2{,}7~GB (fp16), CC~BY-NC & 3{,}6~MB \\
+Papel & En producción & En producción & Niveles~1 y 2 del diseño; evaluado \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 % ======================================================================
 \section{Arquitectura del sistema}
 
 Esta sección describe cómo se conectan los modelos anteriores con el resto del software: el recorrido
-de una canción, las tres pasadas de transcripción, el post-proceso de guitarra y piano, la interfaz de
-práctica y el despliegue.
+de una canción, las tres pasadas de transcripción, el post-proceso de guitarra y piano, la interfaz y el
+despliegue.
 
 \subsection{Flujo de punta a punta}
 La figura~\ref{fig:flujo} resume el recorrido de una canción. La separación y la transcripción corren en
@@ -451,7 +493,7 @@ decidir qué pasadas omitir, para limpiar el MIDI y para la reproducción.
 \node[caja, right=of mus] (midi) {MIDI por\\instrumento};
 \node[caja, below=0.6cm of midi, xshift=-1.5cm] (tab) {\texttt{/tab}\\guitarra};
 \node[caja, below=0.6cm of midi, xshift=1.5cm] (pia) {\texttt{/piano}\\manos};
-\node[caja, right=0.8cm of midi, fill=green!8, draw=green!50!black] (ui) {Interfaz\\de práctica};
+\node[caja, right=0.8cm of midi, fill=green!8, draw=green!50!black] (ui) {Interfaz\\web};
 \draw[flecha] (yt) -- (dl);
 \draw[flecha] (dl.east) -- ++(0.2,0) |- (sep.west);
 \draw[flecha] (dl.east) -- ++(0.2,0) |- (mus.west);
@@ -502,6 +544,7 @@ rival explica la nota más de 2{,}5 veces mejor, se elimina. La misma regla, con
 2, quita de la guitarra las notas que en realidad canta la voz.
 
 \subsection{Post-proceso de guitarra}
+\label{sec:guitarra}
 El servicio \texttt{/tab} convierte el MIDI de guitarra en tablatura en siete pasos: (1) quita el
 \emph{bleed} de la voz; (2) estima la intensidad de cada nota con el nivel en dB de la pista de guitarra
 en los 60~ms siguientes al inicio; (3) detecta la afinación (E estándar, Eb, Drop~D o D) minimizando las
@@ -524,7 +567,7 @@ manos, cinco dedos y una novena de alcance por mano---, conservando las notas co
 notas de menos de 40~ms y notas aisladas, y (6) asigna cada nota a la mano cuya posición, que sigue a la
 música con cierta inercia, está más cerca.
 
-\subsection{Interfaz de práctica}
+\subsection{Interfaz}
 La interfaz es una aplicación web (React, TypeScript y Tone.js) organizada en tres zonas:
 \begin{itemize}[leftmargin=1.5em]
 \item \textbf{Barra superior.} Campo para pegar el enlace de YouTube, que muestra los cuatro pasos del
@@ -540,11 +583,9 @@ bombo); en piano, un teclado con las notas coloreadas según la mano.
 nivel, para practicar con o sin el instrumento original. Las pistas que solo existen como MIDI se
 sintetizan con Tone.js.
 \end{itemize}
-En \textbf{modo práctica} la persona toca con el teclado de la computadora ---guitarra con
-\texttt{A S D F G H} (una tecla por cuerda) y batería con \texttt{A S D F G} más \texttt{J} para el
-bombo---. Una nota cuenta como acierto si se toca a menos de 120~ms de su tiempo, y vale 150 puntos si
-es a menos de 50~ms y 100 si no; se lleva la racha de aciertos seguidos. También se pueden arrastrar
-pistas y archivos MIDI propios a la ventana, que se asignan por nombre de archivo.
+La persona toca con su propio instrumento siguiendo las notas que bajan; la barra espaciadora reproduce o
+pausa. También se pueden arrastrar pistas y archivos MIDI propios a la ventana, que se asignan por nombre
+de archivo.
 
 \subsection{Despliegue}
 Todo corre en un contenedor Docker ---API FastAPI, interfaz Vite y JupyterLab para los cuadernos--- con
@@ -557,10 +598,10 @@ piano y \emph{pipeline}, y todas pasan.
 \section{Evaluación del modelo de batería}
 \label{sec:bateria}
 
-Esta sección presenta el trabajo del cuaderno del nivel~1 ---datos, análisis exploratorio, partición y
-resultados--- y después el experimento que lo compara con MuScriptor. El objetivo es responder si el
-modelo pequeño y especializado del diseño original es mejor o peor que el transcriptor general que
-terminó usando el sistema.
+Esta sección presenta el trabajo del cuaderno de batería ---datos, análisis exploratorio, partición y
+resultados de los niveles~1 y 2--- y después el experimento que compara el nivel~1 con MuScriptor. El
+objetivo es responder si el modelo pequeño y especializado del diseño original es mejor o peor que el
+transcriptor general que terminó usando el sistema.
 
 \subsection{Datos del cuaderno}
 El cuaderno une tres conjuntos de datos que se complementan (tabla~\ref{tab:datasets}):
@@ -575,7 +616,7 @@ las etiquetas se llevaron a las cinco clases del modelo.
 
 \begin{table}[ht]
 \centering
-\caption{Conjuntos de datos usados en el cuaderno del nivel~1.}
+\caption{Conjuntos de datos usados en el cuaderno de batería.}
 \label{tab:datasets}
 \small
 \begin{tabularx}{\linewidth}{lLLL}
@@ -634,35 +675,102 @@ el que se entrenaron los pesos), la activación cambia hasta 0{,}84 y solo entre
 golpes coinciden. Ese detalle, invisible al cargar los pesos, cambia por completo la salida; el
 cuaderno usa $10^{-3}$.
 
-\subsection{Resultados del cuaderno}
-La tabla~\ref{tab:nb} muestra la evaluación del nivel~1 en la partición de prueba, tal como quedó
-guardada en el cuaderno. En E-GMD y MDB el modelo alcanza un $F_1$ micro de 0{,}722 y 0{,}742. En MDB
-detecta casi todos los bombos (0{,}964) y bien el hi-hat (0{,}851), pero casi no los toms (0{,}050). El
-0{,}722 en E-GMD es más alto que el 44{,}95 publicado; la diferencia probable es el protocolo (aquí un kit
-por secuencia, cinco clases y pista solo de batería).
+\subsection{Resultados del nivel~1}
+La tabla~\ref{tab:nb} muestra la evaluación del nivel~1 en la partición de prueba (157 pistas), tal como
+quedó guardada en el cuaderno. El $F_1$ micro global es 0{,}713 y el macro 0{,}715. En E-GMD y MDB el
+modelo alcanza 0{,}722 y 0{,}742. En MDB detecta casi todos los bombos (0{,}964) y bien el hi-hat
+(0{,}851), pero casi no los toms (0{,}050). ENST es el más difícil (0{,}518): la sensibilidad es de solo
+0{,}430, es decir, el modelo deja sin detectar más de la mitad de los golpes, y en platillos cae a
+0{,}191. El 0{,}722 en E-GMD es más alto que el 44{,}95 publicado; la diferencia probable es el protocolo
+(aquí un kit por secuencia, cinco clases y pista solo de batería). En todas las clases la precisión supera
+a la sensibilidad (0{,}807 contra 0{,}639 en total): el modelo se equivoca más por omitir golpes que por
+inventarlos, sobre todo en la caja (sensibilidad de 0{,}510).
 
 \begin{table}[ht]
 \centering
 \caption{Nivel~1 (ADTOF) en la partición de prueba del cuaderno: $F_1$ de \emph{onset} por clase y por
-dataset, tolerancia de 50~ms.}
+dataset, tolerancia de 50~ms. Entre paréntesis, el número de pistas de prueba (en ENST, todas de un
+mismo baterista).}
 \label{tab:nb}
 \begin{tabular}{lccccccc}
 \toprule
 \textbf{Dataset} & \textbf{BD} & \textbf{SD} & \textbf{TT} & \textbf{HH} & \textbf{CY} & \textbf{$P$ / $R$} & \textbf{$F_1$ micro} \\
 \midrule
-E-GMD (123 grabaciones) & 0{,}773 & 0{,}648 & 0{,}707 & 0{,}714 & 0{,}860 & 0{,}823 / 0{,}643 & 0{,}722 \\
-MDB (7 canciones) & 0{,}964 & 0{,}658 & 0{,}050 & 0{,}851 & 0{,}682 & 0{,}726 / 0{,}758 & 0{,}742 \\
-ENST & \multicolumn{7}{c}{\emph{no válido en esa ejecución (ver texto)}} \\
+E-GMD (123) & 0{,}773 & 0{,}648 & 0{,}707 & 0{,}714 & 0{,}860 & 0{,}823 / 0{,}643 & 0{,}722 \\
+MDB (7) & 0{,}964 & 0{,}658 & 0{,}050 & 0{,}851 & 0{,}682 & 0{,}726 / 0{,}758 & 0{,}742 \\
+ENST (27) & 0{,}614 & 0{,}677 & 0{,}325 & 0{,}600 & 0{,}191 & 0{,}650 / 0{,}430 & 0{,}518 \\
+\midrule
+Total (157) & 0{,}779 & 0{,}650 & 0{,}620 & 0{,}720 & 0{,}805 & 0{,}807 / 0{,}639 & 0{,}713 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Hay dos advertencias. La primera: la salida guardada de ENST es inválida. En esa ejecución las 76 pistas
-de ENST recibieron el mismo identificador ---el código reutilizaba una variable de un bucle anterior---,
-así que sus anotaciones se mezclaron y el modelo se comparó contra los golpes de todas las pistas a la
-vez ($R=0{,}007$). El error se corrigió en la versión~2 del cuaderno, pero las salidas no se
-regeneraron, y por la misma razón el $F_1$ global guardado (0{,}188) tampoco es válido. La segunda: las
-celdas del nivel~2 están implementadas pero no se ejecutaron, así que el nivel~2 queda como diseño.
+\subsection{Resultados del nivel~2}
+\label{sec:nivel2}
+El nivel~2 se entrenó con 1\,697 pistas y se validó con 123: las 117 de validación de E-GMD más 3
+canciones de MDB y 3 pistas de ENST apartadas del entrenamiento. Cada época tardó entre 7 y 11 minutos en
+CPU. Para elegir el modelo se usa el promedio del $F_1$ de los tres datasets en validación, para que E-GMD
+no decida solo, y se guarda el mejor. La tabla~\ref{tab:hist} muestra el historial.
+
+\begin{table}[!htbp]
+\centering
+\caption{Entrenamiento del nivel~2. La época 0 son los pesos de ADTOF antes del ajuste. ``MAE'' es el error
+absoluto medio de la intensidad, en la escala de 0 a 127.}
+\label{tab:hist}
+\small
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Etapa} & \textbf{Época} & \textbf{Pérdida} & \textbf{$F_1$ val} & \textbf{E-GMD} & \textbf{ENST} & \textbf{MDB} & \textbf{MAE} \\
+\midrule
+Inicio & 0 & -- & \textbf{0{,}767} & 0{,}701 & 0{,}699 & \textbf{0{,}901} & 33{,}9 \\
+CNN congelada & 1 & 0{,}319 & 0{,}711 & 0{,}700 & 0{,}692 & 0{,}742 & 22{,}6 \\
+CNN congelada & 2 & 0{,}254 & 0{,}716 & 0{,}715 & 0{,}690 & 0{,}743 & 19{,}0 \\
+CNN congelada & 3 & 0{,}226 & 0{,}752 & \textbf{0{,}743} & \textbf{0{,}735} & 0{,}778 & \textbf{17{,}3} \\
+Toda la red & 1 & 0{,}351 & 0{,}715 & 0{,}715 & 0{,}682 & 0{,}748 & 27{,}2 \\
+Toda la red & 2 & 0{,}278 & 0{,}715 & 0{,}712 & 0{,}688 & 0{,}743 & 24{,}8 \\
+Toda la red & 3 & 0{,}252 & 0{,}732 & 0{,}732 & 0{,}702 & 0{,}762 & 23{,}4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El ajuste sí aprende: la pérdida baja, el $F_1$ de E-GMD y de ENST sube y el error de intensidad cae de
+33{,}9 a 17{,}3. Pero el $F_1$ de MDB en validación cae de 0{,}901 a menos de 0{,}78, y como el promedio de
+la época 0 (0{,}767) nunca se superó, cada etapa se detuvo a las tres épocas y la regla conservó el modelo
+de la época 0, es decir, los pesos de ADTOF con la cabeza de intensidad todavía sin entrenar. Después se
+recalibraron los umbrales en validación: bombo 0{,}10, caja 0{,}10, toms 0{,}52, hi-hat 0{,}12 y
+platillos 0{,}32, contra 0{,}22, 0{,}24, 0{,}32, 0{,}22 y 0{,}30 de ADTOF. La tabla~\ref{tab:n2} compara
+ese modelo con el nivel~1 en las mismas 157 pistas de prueba.
+
+\begin{table}[!htbp]
+\centering
+\caption{Nivel~1 frente a nivel~2 en la partición de prueba: $F_1$ de \emph{onset} por dataset y por clase.}
+\label{tab:n2}
+\small
+\begin{tabular}{lccc@{\hspace{2.5em}}lccc}
+\toprule
+\textbf{Dataset} & \textbf{Nivel~1} & \textbf{Nivel~2} & \textbf{Dif.} & \textbf{Clase} & \textbf{Nivel~1} & \textbf{Nivel~2} & \textbf{Dif.} \\
+\midrule
+E-GMD & 0{,}722 & 0{,}736 & $+$0{,}014 & BD & 0{,}779 & 0{,}768 & $-$0{,}011 \\
+ENST & 0{,}518 & 0{,}608 & $+$0{,}090 & SD & 0{,}650 & 0{,}713 & $+$0{,}063 \\
+MDB & 0{,}742 & 0{,}783 & $+$0{,}041 & TT & 0{,}620 & 0{,}620 & \phantom{$+$}0{,}000 \\
+ & & & & HH & 0{,}720 & 0{,}727 & $+$0{,}007 \\
+ & & & & CY & 0{,}805 & 0{,}809 & $+$0{,}004 \\
+\midrule
+\textbf{Total} & 0{,}713 & \textbf{0{,}733} & $+$0{,}020 & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El nivel~2 mejora el $F_1$ en los tres datasets, sobre todo en ENST ($+0{,}090$), y en la caja
+($+0{,}063$). Como los pesos son los de ADTOF, la mejora viene de los umbrales: bajar los de bombo, caja y
+hi-hat ataca justo la debilidad del nivel~1, la sensibilidad baja. La intensidad, en cambio, no sirve
+todavía: en E-GMD el error medio es de 29{,}6 sobre 127 (de 21{,}7 en bombo a 50{,}4 en toms) y solo el
+el $F_1$ que exige acertar a la vez el tiempo y la intensidad (con tolerancia del 10~\% de la escala) es
+de solo 0{,}176, lo esperable de una cabeza que no se entrenó. Las épocas de ajuste sí la entrenaban (error de 17{,}3), así que el resultado depende de la regla
+de selección: la validación de MDB y ENST tiene solo tres pistas cada una, y las de ENST son del mismo
+baterista que entrena. Con más pistas de validación, o eligiendo el modelo por separado para golpes e
+intensidad, el ajuste podría conservarse. El cuaderno guarda el modelo resultante en
+\texttt{models/bateria\_nivel2.pt}.
 
 \subsection{Experimento comparativo: nivel~1 frente a MuScriptor}
 \label{sec:experimento}
@@ -687,7 +795,9 @@ y tiempo de inferencia.
 \end{itemize}
 Por tiempo de cómputo, MuScriptor sobre la pista de solo batería se completó en 17 de las 23 canciones;
 esa condición se compara aparte, sobre esas mismas 17. Los \emph{scripts} están en
-\texttt{docs/report/experimento/} y los resultados por canción en \texttt{docs/report/data/}.
+\texttt{docs/report/experimento/} y los resultados por canción en \texttt{docs/report/data/}. El
+resumen de la comparación también quedó en la sección~11 del cuaderno de batería, junto a la evaluación de los niveles~1 y 2. La comparación usa
+el nivel~1 con los umbrales de ADTOF.
 
 % ======================================================================
 \section{Resultados}
@@ -837,8 +947,9 @@ Hay cuatro límites. MDB-Drums tiene 23 canciones y solo 90 golpes de tom, así 
 poco fiables. No se sabe si MedleyDB, de donde vienen esas canciones, está en los datos de entrenamiento
 de MuScriptor; si lo estuviera, su resultado estaría inflado, lo que refuerza la conclusión. Las cinco
 clases juntan \emph{crash} y \emph{ride}, y hi-hat abierto y cerrado: MuScriptor distingue más piezas, pero
-esa ventaja no se mide aquí. Por último, ninguno de los dos predice intensidad: es el hueco que el nivel~2
-debía cubrir.
+esa ventaja no se mide aquí. Por último, la comparación usa el nivel~1; los umbrales recalibrados del
+nivel~2, que subieron su $F_1$ en MDB de 0{,}742 a 0{,}783, probablemente ampliarían la ventaja, pero no se
+midieron en este experimento.
 
 % ======================================================================
 \section{Conclusiones}
@@ -857,45 +968,27 @@ importa tanto como el modelo, y que un modelo general de 1{,}4 mil millones de p
 automáticamente a uno especializado de medio millón.
 
 Por eso la arquitectura recomendada es mixta: MuScriptor para los instrumentos con altura, donde no hay
-alternativa propia entrenada, y ADTOF sobre la pista separada para la batería. Con esa base, el siguiente
-paso natural es ejecutar el nivel~2, para añadir la intensidad de cada golpe que hoy ningún modelo del
-sistema predice.
+alternativa propia entrenada, y ADTOF sobre la pista separada para la batería. El nivel~2 muestra que
+recalibrar los umbrales con datos propios sube el $F_1$ de 0{,}713 a 0{,}733 sin cambiar la red, pero su
+cabeza de intensidad todavía no quedó entrenada: lograrlo es el siguiente paso para añadir la intensidad
+de cada golpe, que hoy ningún modelo del sistema predice.
 
 % ======================================================================
-\section{Trabajo a futuro}
-
-Los resultados muestran que el flujo funciona de punta a punta, pero hay límites claros. La
-tabla~\ref{tab:limites} los resume con su efecto y la mejora propuesta.
-
-\begin{table}[ht]
-\centering
-\caption{Limitaciones conocidas y mejoras propuestas.}
-\label{tab:limites}
-\small
-\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm}LL}
-\toprule
-\textbf{Limitación} & \textbf{Efecto} & \textbf{Mejora} \\
-\midrule
-Batería transcrita sobre la mezcla & $F_1$ de 0{,}739 contra 0{,}851 posible & Usar ADTOF sobre la pista separada (sección~\ref{sec:bateria}) \\
-Sin intensidad en batería & Todos los golpes con intensidad fija (100) & Ejecutar el nivel~2, o estimarla con la pista de batería como en guitarra y piano \\
-Costo de MuScriptor large & Más de una hora por canción en Docker sin GPU & Usar las versiones \emph{medium} o \emph{small} sin GPU, o el binario nativo con Metal \\
-Nivel~2 sin ejecutar; ENST sin resultado válido & No se sabe cuánto aporta el ajuste fino & Regenerar las salidas de la versión~2 y entrenar el nivel~2 \\
-Evaluación de batería solo en MDB & 23 canciones, 90 golpes de tom & Añadir ENST con acompañamiento e IDMT-SMT-Drums \\
-Guitarra y piano sin evaluación cuantitativa & La calidad de la tablatura se juzga a oído & Medir con GuitarSet y MAESTRO mezclados y separados \\
-Pesos con licencia no comercial & BS-RoFormer SW y MuScriptor son CC~BY-NC & Uso académico; para uso comercial, reentrenar o licenciar \\
-\bottomrule
-\end{tabularx}
-\end{table}
+\input{trabajo_futuro.tex}
 
 % ======================================================================
 \section{Declaración de uso de IA}
 
-En la elaboración del proyecto se usaron herramientas de inteligencia artificial generativa como apoyo.
-Gemini (Google) se usó para la revisión inicial del estado del arte en separación y transcripción. Claude
-(Anthropic) se usó como apoyo en partes del código, en la preparación de los \emph{scripts} del
-experimento comparativo de la sección~\ref{sec:experimento} y en la redacción y el formato \LaTeX{} de este
-reporte. Las fuentes se verificaron antes de citarse, y las cifras provienen de las salidas del cuaderno y
-de los resultados guardados en el repositorio.
+En la elaboración del proyecto se usaron herramientas de inteligencia artificial generativa como apoyo:
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Gemini} (Google), para la revisión inicial del estado del arte en separación y
+transcripción y para generar algunas de las imágenes del proyecto.
+\item \textbf{Claude} (Anthropic), para la redacción y el formato \LaTeX{} de este reporte, como apoyo de
+consultoría en decisiones técnicas y en la realización de partes del código, incluidos los \emph{scripts}
+del experimento comparativo de la sección~\ref{sec:experimento}.
+\end{itemize}
+Las fuentes se verificaron antes de citarse, y las cifras provienen de las salidas del cuaderno y de los
+resultados guardados en el repositorio.
 
 % ======================================================================
 \begin{thebibliography}{99}\small\sloppy
