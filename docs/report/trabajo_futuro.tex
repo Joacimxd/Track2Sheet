@@ -3,15 +3,15 @@
 
 song2game funciona de punta a punta, pero varias piezas todavía se resuelven con reglas, con modelos
 que no se ajustaron a la tarea o simplemente no existen. Esta sección propone primero el cambio de mayor
-impacto ---ajustar un modelo para que aprenda a escribir tablatura---, después lo que falta en batería,
+impacto, ajustar un modelo para que aprenda a escribir tablatura, y después lo que falta en batería,
 en la evaluación, en la interfaz y en la infraestructura.
 
 \subsection{Ajuste fino de un modelo para tablatura}
 \label{sec:futuro-tab}
 Hoy la tablatura sale de reglas: MuScriptor entrega alturas, y un Viterbi con costos físicos fijos
 decide cuerda y traste (sección~\ref{sec:guitarra}). Ese enfoque siempre produce algo tocable, pero no
-escucha el audio al decidir la posición. La misma nota ---por ejemplo, el mi de la cuarta cuerda al aire y
-el mismo mi en la quinta cuerda, traste 7--- suena distinta según la cuerda: cambia el timbre, el brillo y
+escucha el audio al decidir la posición. La misma nota (por ejemplo, el mi de la cuarta cuerda al aire y
+el mismo mi en la quinta cuerda, traste 7) suena distinta según la cuerda: cambia el timbre, el brillo y
 la forma en que decae. Un guitarrista elige la posición por comodidad, pero también por sonido, y las reglas
 no pueden recuperar esa información. Tampoco detectan técnicas como \emph{bends}, \emph{slides},
 \emph{hammer-ons} o notas apagadas con la palma, que son parte de una tablatura real. Por eso el siguiente
@@ -22,8 +22,8 @@ nota.
 \begin{enumerate}[leftmargin=1.5em]
 \item \textbf{Clasificador de cuerda sobre las notas de MuScriptor} (recomendado para empezar). Para cada
 nota que ya entrega MuScriptor se recorta un fragmento de la pista de guitarra separada alrededor de su
-inicio (unos 200~ms de CQT o espectrograma Mel) y una red pequeña ---convolucional o un
-\emph{Transformer} chico, como AudioFret de TART~\cite{gupta2026tart}--- predice en qué cuerda se tocó y con
+inicio (unos 200~ms de CQT o espectrograma Mel) y una red pequeña (convolucional o un
+\emph{Transformer} chico, como AudioFret de TART~\cite{gupta2026tart}) predice en qué cuerda se tocó y con
 qué técnica. Su salida no reemplaza al Viterbi actual: entra como el costo de emisión $c(s_t\mid x_t)$ de la
 ecuación de Viterbi, junto con los costos físicos de transición, que siguen garantizando que el resultado
 sea tocable. Es barato de entrenar, se puede hacer en una computadora personal y se integra sin cambiar
@@ -31,8 +31,8 @@ el resto del sistema.
 \item \textbf{Ajuste fino de MuScriptor con cuerdas en el vocabulario.} MuScriptor ya escribe símbolos de
 programa, altura e inicio; se le añadirían seis símbolos de cuerda (y algunos de técnica), de modo que
 escriba ``guitarra, cuerda 5, altura 52'' en lugar de solo ``guitarra, altura 52''. Como el modelo
-\emph{large} tiene 1{,}4 mil millones de parámetros, el ajuste se haría con LoRA ---matrices pequeñas que se
-entrenan encima de los pesos congelados--- o sobre la versión \emph{medium} (307 millones). Así una sola
+\emph{large} tiene 1{,}4 mil millones de parámetros, el ajuste se haría con LoRA (matrices pequeñas que se
+entrenan encima de los pesos congelados) o sobre la versión \emph{medium} (307 millones). Así una sola
 pasada daría notas y tablatura a la vez, y el modelo podría aprender también a no confundir guitarra con
 piano. Es más ambicioso: necesita GPU y más datos.
 \end{enumerate}

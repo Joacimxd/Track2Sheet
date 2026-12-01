@@ -38,8 +38,8 @@ Enrique García Páez & Gonzalo Sandoval Vásquez \\
 Aprender una canción de oído exige separar mentalmente lo que toca cada instrumento y
 traducirlo a algo que se pueda leer. song2game automatiza ese proceso: recibe un enlace de
 YouTube, descarga el audio, lo separa en seis pistas (voz, batería, bajo, guitarra, piano y otros)
-con BS-RoFormer SW, transcribe la mezcla a MIDI con MuScriptor large ---un \emph{Transformer}
-de 1{,}4 mil millones de parámetros--- y convierte ese MIDI en tablatura de guitarra, piano
+con BS-RoFormer SW, transcribe la mezcla a MIDI con MuScriptor large (un \emph{Transformer}
+de 1{,}4 mil millones de parámetros) y convierte ese MIDI en tablatura de guitarra, piano
 repartido por manos y carriles de batería, que se siguen como en un juego de ritmo encima de las
 pistas reales. El diseño original preveía un modelo especializado por instrumento; para la batería, el
 \emph{nivel~1} era la red convolucional-recurrente de ADTOF, de menos de medio millón de parámetros.
@@ -51,8 +51,8 @@ en sus 7 canciones de prueba) y muestra que, sobre la pista de batería separada
 ADTOF obtiene el mejor resultado ($F_1=0{,}851$ con los umbrales del nivel~1 y $0{,}837$ con los del
 nivel~2), por encima de MuScriptor sobre la mezcla ($0{,}739$), con unas 28 veces menos tiempo de cómputo. MuScriptor se conserva porque un solo modelo
 transcribe los cuatro instrumentos, pero los datos indican que la batería debería volver al diseño
-original. El post-proceso de guitarra y piano ---eliminación de \emph{bleed}, clasificación
-acorde/notas y digitación por Viterbi, reparto entre dos manos--- está cubierto por 28 pruebas
+original. El post-proceso de guitarra y piano (eliminación de \emph{bleed}, clasificación
+acorde/notas y digitación por Viterbi, reparto entre dos manos) está cubierto por 28 pruebas
 automáticas que pasan.
 
 \medskip
@@ -61,7 +61,7 @@ transcripción de batería, ADTOF, MuScriptor, BS-RoFormer, tablatura, MIDI.
 \end{abstract}
 
 \noindent\textbf{Idea central: el objetivo es el MIDI, no el audio ni el modelo.} Cada decisión del
-proyecto ---qué separador, qué transcriptor, qué limpieza--- se juzga por la calidad de las notas que
+proyecto (qué separador, qué transcriptor, qué limpieza) se juzga por la calidad de las notas que
 llegan a la persona que practica, medida con $F_1$ de notas o golpes, y no por el tamaño del modelo ni
 por métricas intermedias como la calidad del audio separado.
 
@@ -69,7 +69,7 @@ por métricas intermedias como la calidad del audio separado.
 \section{Introducción}
 
 Quien aprende un instrumento por su cuenta suele hacerlo con canciones que ya conoce. El camino
-habitual ---buscar una tablatura en internet o sacar la canción de oído--- tiene dos problemas: las
+habitual, buscar una tablatura en internet o sacar la canción de oído, tiene dos problemas: las
 tablaturas disponibles son de calidad muy variable y no existen para la mayoría de las canciones, y
 sacar una parte de oído es difícil cuando el instrumento queda tapado por la voz, el bajo o la
 batería. Esta sección plantea el problema, el objetivo y el alcance del trabajo.
@@ -95,8 +95,8 @@ la canción. Queda fuera del alcance generar partituras en
 notación tradicional, transcribir la voz, funcionar en tiempo real y entrenar modelos grandes desde
 cero.
 
-Las contribuciones del trabajo son: (1) un flujo completo ---descarga, separación, transcripción y
-post-proceso--- que corre en un contenedor Docker sin GPU; (2) un esquema de \emph{tres pasadas} de
+Las contribuciones del trabajo son: (1) un flujo completo (descarga, separación, transcripción y
+post-proceso) que corre en un contenedor Docker sin GPU; (2) un esquema de \emph{tres pasadas} de
 MuScriptor condicionadas por instrumento, con eliminación de notas que otra pista explica mejor;
 (3) un post-proceso de guitarra y piano basado en reglas físicas y programación dinámica; (4) la
 evaluación de los modelos de batería de nivel~1 (ADTOF) y nivel~2 (ajuste con cabeza de intensidad) sobre
@@ -278,8 +278,8 @@ para estimar máscaras sobre el audio y el segundo para escribir notas como text
 única que no usa atención: es una red convolucional-recurrente, mucho más pequeña.
 
 \subsection{Programación dinámica (Viterbi)}
-Varias decisiones del post-proceso ---si un golpe de guitarra es acorde o notas sueltas, qué digitación
-usar--- dependen de las vecinas. Se modelan como un camino de costo mínimo sobre una secuencia de
+Varias decisiones del post-proceso, como si un golpe de guitarra es acorde o notas sueltas o qué digitación
+usar, dependen de las vecinas. Se modelan como un camino de costo mínimo sobre una secuencia de
 estados $s_1,\dots,s_T$:
 \begin{equation}
 C^\star = \min_{s_{1:T}} \sum_{t=1}^{T} c(s_t \mid x_t) + \sum_{t=2}^{T} w(s_{t-1}, s_t),
@@ -351,7 +351,7 @@ bloque. La versión \emph{large} tiene 48 capas, dimensión 1536 y 24 cabezas de
 millones de parámetros (hay versiones de 103 y 307 millones). La entrada se procesa por fragmentos de
 5~s a 16~kHz mono: cada fragmento se convierte en un espectrograma Mel de 512 bandas con un cuadro cada
 10~ms, se proyecta a la dimensión del modelo y forma el inicio (prefijo) de la secuencia. Después van
-símbolos de condicionamiento ---entre ellos, los grupos de instrumentos que se quieren transcribir--- y a
+símbolos de condicionamiento (entre ellos, los grupos de instrumentos que se quieren transcribir) y a
 continuación el modelo genera la respuesta símbolo por símbolo, con atención causal, hasta un símbolo
 de fin.
 
@@ -364,8 +364,8 @@ compases.
 
 \paragraph{Entrenamiento.} Tiene tres etapas: un preentrenamiento con 1{,}45 millones de archivos MIDI
 sintetizados con más de 250 bancos de sonidos (con desafinación aleatoria para ganar robustez), un
-ajuste con unas 11\,000~h de grabaciones reales alineadas con su MIDI ---que mejoró todas las métricas en
-unos 20 puntos--- y un post-entrenamiento con aprendizaje por refuerzo sobre 300 piezas curadas.
+ajuste con unas 11\,000~h de grabaciones reales alineadas con su MIDI, que mejoró todas las métricas en
+unos 20 puntos, y un post-entrenamiento con aprendizaje por refuerzo sobre 300 piezas curadas.
 
 \paragraph{Uso en el proyecto.} Se corre en C++ con \texttt{muscriptor.cpp} (biblioteca ggml) y pesos en
 media precisión. Un programa propio, \texttt{t2s\_transcribe}, recibe el audio crudo y los grupos de
@@ -415,7 +415,7 @@ con $\tau$ = 0{,}22 (bombo), 0{,}24 (caja), 0{,}32 (toms), 0{,}22 (hi-hat) y 0{,
 abierto y cerrado, y los platillos \emph{crash} y \emph{ride}.
 
 \paragraph{Nivel~2.} El diseño prevé un segundo nivel: la misma red, inicializada con los pesos de
-ADTOF, con una cabeza adicional ---una capa lineal de 120 a 5, 605 parámetros--- que predice la intensidad
+ADTOF, con una cabeza adicional (una capa lineal de 120 a 5, con 605 parámetros) que predice la intensidad
 de cada golpe, y ajustada con la mezcla de MDB-Drums, ENST-Drums y E-GMD. El entrenamiento usa ventanas
 de 4~s con muestreo balanceado (50~\% E-GMD y 25~\% de cada dataset real, para que E-GMD, con más horas,
 no domine), la pérdida
@@ -498,7 +498,7 @@ explícitas. La batería se toma directamente del MIDI de MuScriptor.}
 \end{figure}
 
 \texttt{yt-dlp} descarga el mejor flujo de audio y FFmpeg lo convierte a WAV. BS-RoFormer SW produce las
-seis pistas. Una pista se considera en silencio ---la canción no tiene ese instrumento--- si su energía
+seis pistas. Una pista se considera en silencio (la canción no tiene ese instrumento) si su energía
 queda más de 30~dB por debajo de la mezcla, es decir, si tiene menos de la milésima parte de su energía.
 
 \subsection{Transcripción en tres pasadas}
@@ -537,8 +537,8 @@ dedos, y que favorece repetir la misma digitación en pasajes repetidos.
 El servicio \texttt{/piano} limpia el MIDI y asigna manos: (1) quita las notas que la guitarra o la voz
 explican mejor; (2) une una nota sostenida partida en pedazos, salvo que la CQT muestre un ataque nuevo;
 (3) elimina notas fantasma (más de 30~dB por debajo de lo más fuerte del momento) y armónicos de otra
-tecla (12, 19 o 24 semitonos arriba con menos del 30~\% de su energía); (4) impone el límite físico ---dos
-manos, cinco dedos y una novena de alcance por mano---, conservando las notas con más energía; (5) quita
+tecla (12, 19 o 24 semitonos arriba con menos del 30~\% de su energía); (4) impone el límite físico (dos
+manos, cinco dedos y una novena de alcance por mano), conservando las notas con más energía; (5) quita
 notas de menos de 40~ms y notas aisladas, y (6) asigna cada nota a la mano cuya posición, que sigue a la
 música con cierta inercia, está más cerca.
 
@@ -563,7 +563,7 @@ pausa. También se pueden arrastrar pistas y archivos MIDI propios a la ventana,
 de archivo.
 
 \subsection{Despliegue}
-Todo corre en un contenedor Docker ---API FastAPI, interfaz Vite y JupyterLab para los cuadernos--- con
+Todo corre en un contenedor Docker (API FastAPI, interfaz Vite y JupyterLab para los cuadernos) con
 \texttt{docker compose up}. La primera vez se compila el motor de MuScriptor y se descargan los modelos.
 En Docker sobre Mac no hay GPU, así que una canción de 4~minutos tarda más de una hora en transcribirse;
 las canciones procesadas se guardan y se reutilizan. El código tiene 28 pruebas automáticas de guitarra,
@@ -573,8 +573,8 @@ piano y \emph{pipeline}, y todas pasan.
 \section{Evaluación del modelo de batería}
 \label{sec:bateria}
 
-Esta sección presenta el trabajo del cuaderno de batería ---datos, análisis exploratorio, partición y
-resultados de los niveles~1 y 2--- y después el experimento que compara ambos niveles con MuScriptor. El
+Esta sección presenta el trabajo del cuaderno de batería (datos, análisis exploratorio, partición y
+resultados de los niveles~1 y 2) y después el experimento que compara ambos niveles con MuScriptor. El
 objetivo es responder si el modelo pequeño y especializado del diseño original es mejor o peor que el
 transcriptor general que terminó usando el sistema.
 
@@ -610,7 +610,7 @@ Partición & 30~\% a prueba, por canción & Por baterista & Oficial: 819/117/123
 \paragraph{Análisis exploratorio.} La figura~\ref{fig:datos} resume los golpes. Los toms son la clase escasa: en MDB solo hay 90 golpes de tom frente a 2\,654 de caja, así que
 su $F_1$ es poco fiable y conviene reportar también el $F_1$ macro. E-GMD es el más denso (8{,}24 golpes
 por segundo, contra 6{,}05 de MDB). Entre el 18 y el 52~\% de los golpes de cada clase coincide a 10~ms o
-menos con otra pieza ---los platillos son los más acompañados---, lo que confirma que el problema es
+menos con otra pieza (los platillos son los más acompañados), lo que confirma que el problema es
 multietiqueta. Casi ningún golpe de la misma clase cae a menos de 20~ms de otro, así que combinar picos
 cercanos casi no pierde golpes. En E-GMD la intensidad media va de 57 (bombo) a 92 (toms) sobre 127.
 
@@ -735,15 +735,15 @@ intensidad, el ajuste podría conservarse. El cuaderno guarda el modelo resultan
 \label{sec:experimento}
 El cuaderno evalúa los niveles~1 y 2, pero no dice si el sistema hizo bien en reemplazarlos. Para responderlo se
 comparó con el transcriptor en producción bajo un protocolo común. Se usó MDB-Drums porque es música
-real producida ---el caso de uso--- y porque trae, para cada canción, la pista de solo batería y la
-mezcla completa. Los pesos de ningún modelo se ajustaron con estos datos ---el nivel~2 conservó los de
-ADTOF---, así que se evalúan las 23 canciones, además de las 7 de prueba del cuaderno por separado. La
+real producida, que es el caso de uso, y porque trae, para cada canción, la pista de solo batería y la
+mezcla completa. Los pesos de ningún modelo se ajustaron con estos datos (el nivel~2 conservó los de
+ADTOF), así que se evalúan las 23 canciones, además de las 7 de prueba del cuaderno por separado. La
 única excepción son los umbrales del nivel~2, que se calibraron con una validación que incluye 3
 canciones de MDB; para ese modelo, la cifra más limpia es la de las 7 de prueba.
 
 \begin{itemize}[leftmargin=1.5em]
-\item \textbf{Nivel~1 (ADTOF):} el código del cuaderno sin cambios ---modelo, espectrograma, umbrales y
-detección de picos--- con los pesos públicos.
+\item \textbf{Nivel~1 (ADTOF):} el código del cuaderno sin cambios (modelo, espectrograma, umbrales y
+detección de picos) con los pesos públicos.
 \item \textbf{Nivel~2:} el mismo código y los mismos pesos, con los umbrales recalibrados (0{,}10, 0{,}10,
 0{,}52, 0{,}12 y 0{,}32 para bombo, caja, toms, hi-hat y platillos). Como el nivel~2 conservó los pesos de
 ADTOF, los umbrales son la única diferencia con el nivel~1.
@@ -874,10 +874,10 @@ diagonal son canciones donde gana MuScriptor; los cuadros naranjas son las 7 de 
 La tabla~\ref{tab:confusion} explica de dónde vienen los fallos del nivel~1 y de MuScriptor sobre la mezcla: para cada golpe anotado
 que el modelo no detectó, qué clase predijo a 50~ms o menos. Dos patrones destacan. El primero es común
 a ambos modelos: la mayoría de las cajas no detectadas no tienen ninguna predicción cerca. Es probable
-que buena parte sean \emph{notas fantasma} ---golpes de caja muy suaves entre los golpes fuertes---, que
+que buena parte sean \emph{notas fantasma}, golpes de caja muy suaves entre los golpes fuertes, que
 MDB anota como subclase propia y que suman 790 de sus 2\,654 golpes de caja. El segundo es propio de MuScriptor: confunde hi-hat y platillos en
 ambos sentidos (165 hi-hats predichos como platillo y 108 platillos como hi-hat). En canciones con
-\emph{ride} ---un platillo que se toca con un patrón continuo, como un hi-hat--- el modelo elige mal la
+\emph{ride} (un platillo que se toca con un patrón continuo, como un hi-hat) el modelo elige mal la
 pieza aunque detecte bien el ritmo.
 
 \begin{table}[ht]
@@ -948,8 +948,8 @@ límites físicos convierte las notas en tablatura y en partes de piano por mano
 
 El modelo de batería de nivel~1, la CRNN de ADTOF trabajada en el cuaderno del proyecto, resultó más
 importante de lo que su tamaño sugiere. La evaluación reprodujo exactamente las cifras del cuaderno y,
-comparada con el modelo en producción, mostró que la combinación del diseño original ---separar primero y
-transcribir la batería con un modelo especializado--- obtiene el mejor $F_1$ (0{,}851 con los umbrales
+comparada con el modelo en producción, mostró que la combinación del diseño original, separar primero y
+transcribir la batería con un modelo especializado, obtiene el mejor $F_1$ (0{,}851 con los umbrales
 del nivel~1 y 0{,}837 con los del nivel~2), por encima de MuScriptor sobre la mezcla (0{,}739), con una
 fracción del costo. Las dos lecciones son que la entrada
 importa tanto como el modelo, y que un modelo general de 1{,}4 mil millones de parámetros no reemplaza
