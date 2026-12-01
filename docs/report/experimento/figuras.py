@@ -16,8 +16,13 @@ TAB.mkdir(exist_ok=True)
 CLASES = ["BD", "SD", "TT", "HH", "CY"]
 NOMBRE_CLASE = {"BD": "Bombo", "SD": "Caja", "TT": "Toms", "HH": "Hi-hat", "CY": "Platillos"}
 COND = {"drum": "solo batería", "stem": "separada (SW)", "mix": "mezcla"}
-ORDEN = [("ADTOF", "drum"), ("ADTOF", "stem"), ("ADTOF", "mix"), ("MuScriptor", "drum"), ("MuScriptor", "mix")]
+# "ADTOF" es el nivel 1 (umbrales de ADTOF); "Nivel2", los mismos pesos con los umbrales recalibrados
+NOMBRE = {"ADTOF": "Nivel~1", "Nivel2": "Nivel~2", "MuScriptor": "MuScriptor"}
+LEYENDA = {"ADTOF": "Nivel 1", "Nivel2": "Nivel 2", "MuScriptor": "MuScriptor"}
+ORDEN = [("ADTOF", "drum"), ("ADTOF", "stem"), ("ADTOF", "mix"), ("Nivel2", "drum"), ("Nivel2", "stem"),
+         ("Nivel2", "mix"), ("MuScriptor", "drum"), ("MuScriptor", "mix")]
 COLOR = {("ADTOF", "drum"): "#9ecae1", ("ADTOF", "stem"): "#4292c6", ("ADTOF", "mix"): "#08519c",
+         ("Nivel2", "drum"): "#a1d99b", ("Nivel2", "stem"): "#41ab5d", ("Nivel2", "mix"): "#006d2c",
          ("MuScriptor", "drum"): "#fdae6b", ("MuScriptor", "mix"): "#d94801"}
 
 plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False,
@@ -36,6 +41,7 @@ def prf(tp, fp, fn):
 
 
 res = pd.read_csv(DATA / "resultados_por_cancion.csv")
+res = pd.concat([res, pd.read_csv(DATA / "resultados_nivel2_por_cancion.csv")], ignore_index=True)
 todas_canciones = sorted(res["cancion"].unique())
 # MuScriptor sobre la pista de solo batería quedó en 17 canciones: esa condición se compara aparte
 con_drum_mus = sorted(res.loc[(res["modelo"] == "MuScriptor") & (res["cond"] == "drum"), "cancion"].unique())
@@ -58,10 +64,11 @@ def resumen(df, orden=ORDEN):
     return pd.DataFrame(filas)
 
 
-PRINCIPAL = [("ADTOF", "drum"), ("ADTOF", "stem"), ("ADTOF", "mix"), ("MuScriptor", "mix")]
+PRINCIPAL = [("ADTOF", "drum"), ("ADTOF", "stem"), ("ADTOF", "mix"), ("Nivel2", "drum"), ("Nivel2", "stem"),
+             ("Nivel2", "mix"), ("MuScriptor", "mix")]
 todas = resumen(res, PRINCIPAL)
 sub = resumen(res[res["cancion"].isin(prueba)])
-drum17 = resumen(res[res["cancion"].isin(con_drum_mus)], [("ADTOF", "drum"), ("MuScriptor", "drum")])
+drum17 = resumen(res[res["cancion"].isin(con_drum_mus)], [("ADTOF", "drum"), ("Nivel2", "drum"), ("MuScriptor", "drum")])
 todas.to_csv(DATA / "resumen_final_23.csv", index=False)
 sub.to_csv(DATA / "resumen_final_prueba7.csv", index=False)
 drum17.to_csv(DATA / "resumen_final_drum17.csv", index=False)
@@ -70,8 +77,12 @@ drum17.to_csv(DATA / "resumen_final_drum17.csv", index=False)
 def tabla_principal(df, nombre, n=None):
     mejor = {k: df[k].max() for k in ["P", "R", "F1", "macro"] + CLASES}
     lineas = []
+    previo = None
     for _, f in df.iterrows():
-        celdas = [f"{f['modelo']}", COND[f["cond"]]]
+        if previo is not None and f["modelo"] != previo and len(df) > 3:
+            lineas.append(r"\midrule")
+        previo = f["modelo"]
+        celdas = [NOMBRE[f["modelo"]], COND[f["cond"]]]
         for k in ["P", "R", "F1", "macro"] + CLASES:
             v = coma(f[k])
             celdas.append(f"\\textbf{{{v}}}" if abs(f[k] - mejor[k]) < 1e-9 else v)
@@ -89,16 +100,19 @@ tabla_principal(sub, "comparativa_prueba")
 tabla_principal(drum17, "comparativa_drum17")
 
 # ---- Figura: F1 micro y macro por modelo y entrada ----
-fig, ejes = plt.subplots(1, 2, figsize=(7.2, 3.0), sharey=True)
+fig, ejes = plt.subplots(1, 2, figsize=(7.2, 3.3), sharey=True)
 for eje, (df, titulo) in zip(ejes, ((todas, f"Las {len(comunes)} canciones"), (sub, f"Las {len(prueba)} de prueba del cuaderno"))):
     x = np.arange(2)
-    w = 0.16
+    presentes = [(m, c) for (m, c) in ORDEN if not df[(df["modelo"] == m) & (df["cond"] == c)].empty]
+    w = 0.8 / len(presentes)
     for i, (m, c) in enumerate(ORDEN):
         f = df[(df["modelo"] == m) & (df["cond"] == c)]
         if f.empty:
             continue
+        k = presentes.index((m, c))
         v = [f["F1"].iloc[0], f["macro"].iloc[0]]
-        barras = eje.bar(x + (i - 2) * w, v, w, color=COLOR[(m, c)], label=f"{m} · {COND[c]}")
+        barras = eje.bar(x + (k - (len(presentes) - 1) / 2) * w, v, w, color=COLOR[(m, c)],
+                         label=f"{LEYENDA[m]} · {COND[c]}")
         for b, val in zip(barras, v):
             eje.text(b.get_x() + b.get_width() / 2, val + 0.01, f"{val:.2f}".replace(".", ","), ha="center",
                      fontsize=6.3, rotation=90)
@@ -107,21 +121,22 @@ for eje, (df, titulo) in zip(ejes, ((todas, f"Las {len(comunes)} canciones"), (s
     eje.set_title(titulo, fontsize=9)
 ejes[0].set_ylabel("$F_1$ de onset (50 ms)")
 h, l = ejes[1].get_legend_handles_labels()
-fig.legend(h, l, fontsize=7, loc="lower center", ncol=5, frameon=False)
-fig.tight_layout(rect=(0, 0.08, 1, 1))
+fig.legend(h, l, fontsize=7, loc="lower center", ncol=4, frameon=False)
+fig.tight_layout(rect=(0, 0.13, 1, 1))
 fig.savefig(FIG / "comparativa_f1.pdf")
 
 # ---- Figura: F1 por clase ----
-fig, eje = plt.subplots(figsize=(7.2, 2.6))
+fig, eje = plt.subplots(figsize=(7.2, 2.8))
 x = np.arange(len(CLASES))
-w = 0.16
+w = 0.8 / len(PRINCIPAL)
 for i, (m, c) in enumerate(PRINCIPAL):
     f = todas[(todas["modelo"] == m) & (todas["cond"] == c)]
-    eje.bar(x + (i - 1.5) * w, f[CLASES].iloc[0].to_numpy(), w, color=COLOR[(m, c)], label=f"{m} · {COND[c]}")
+    eje.bar(x + (i - (len(PRINCIPAL) - 1) / 2) * w, f[CLASES].iloc[0].to_numpy(), w, color=COLOR[(m, c)],
+            label=f"{LEYENDA[m]} · {COND[c]}")
 eje.set_xticks(x, [f"{NOMBRE_CLASE[k]} ({k})" for k in CLASES])
 eje.set_ylabel("$F_1$ de onset")
 eje.set_ylim(0, 1.05)
-eje.legend(fontsize=7, ncol=3, loc="upper center", bbox_to_anchor=(0.5, 1.22), frameon=False)
+eje.legend(fontsize=7, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.30), frameon=False)
 fig.tight_layout()
 fig.savefig(FIG / "comparativa_clases.pdf")
 

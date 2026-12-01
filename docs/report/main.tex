@@ -44,12 +44,12 @@ repartido por manos y carriles de batería, que se siguen como en un juego de ri
 pistas reales. El diseño original preveía un modelo especializado por instrumento; para la batería, el
 \emph{nivel~1} era la red convolucional-recurrente de ADTOF, de menos de medio millón de parámetros.
 Este reporte documenta ese nivel~1 y su extensión, el nivel~2, tal como se evaluaron en el cuaderno
-del proyecto, y compara el nivel~1 con
+del proyecto, y compara ambos niveles con
 el modelo que el sistema usa, con la misma métrica, sobre las 23 canciones de MDB-Drums y en tres
 condiciones de entrada. La evaluación reproduce exactamente las cifras del cuaderno ($F_1=0{,}742$
 en sus 7 canciones de prueba) y muestra que, sobre la pista de batería separada por BS-RoFormer,
-ADTOF obtiene el mejor resultado ($F_1=0{,}851$), por encima de MuScriptor sobre la mezcla
-($0{,}739$), con unas 28 veces menos tiempo de cómputo. MuScriptor se conserva porque un solo modelo
+ADTOF obtiene el mejor resultado ($F_1=0{,}851$ con los umbrales del nivel~1 y $0{,}837$ con los del
+nivel~2), por encima de MuScriptor sobre la mezcla ($0{,}739$), con unas 28 veces menos tiempo de cómputo. MuScriptor se conserva porque un solo modelo
 transcribe los cuatro instrumentos, pero los datos indican que la batería debería volver al diseño
 original. El post-proceso de guitarra y piano ---eliminación de \emph{bleed}, clasificación
 acorde/notas y digitación por Viterbi, reparto entre dos manos--- está cubierto por 28 pruebas
@@ -101,7 +101,7 @@ MuScriptor condicionadas por instrumento, con eliminación de notas que otra pis
 (3) un post-proceso de guitarra y piano basado en reglas físicas y programación dinámica; (4) la
 evaluación de los modelos de batería de nivel~1 (ADTOF) y nivel~2 (ajuste con cabeza de intensidad) sobre
 tres conjuntos de datos, y (5) una
-comparación controlada entre ese modelo y MuScriptor, que revisa la decisión de arquitectura.
+comparación controlada entre esos modelos y MuScriptor, que revisa la decisión de arquitectura.
 
 % ======================================================================
 \section{Trabajos relacionados}
@@ -393,30 +393,16 @@ $\to$ 28 $\to$ 10 bandas) y nunca el tiempo, para conservar la precisión de 10~
 bidireccionales de 60 unidades por dirección leen toda la pista y aprenden el contexto rítmico: que el
 hi-hat suele ir en corcheas, que la cola de un platillo no es un golpe nuevo. Una capa lineal con una
 sigmoide independiente por clase da cinco probabilidades por cuadro; sigmoides y no \emph{softmax},
-porque bombo y platillo suenan juntos a menudo. La tabla~\ref{tab:arq} desglosa los 449\,741
-parámetros: la primera GRU concentra el 56~\%, porque recibe 640 valores por cuadro.
+porque bombo y platillo suenan juntos a menudo.
 
-\begin{table}[ht]
-\centering
-\caption{Arquitectura de la CRNN de ADTOF. $T$ es el número de cuadros (100 por segundo).}
-\label{tab:arq}
-\begin{tabular}{llr}
-\toprule
-\textbf{Capa} & \textbf{Salida} & \textbf{Parámetros} \\
-\midrule
-Espectrograma de 84 bandas logarítmicas & $(T, 84)$ & 0 \\
-Conv $3{\times}3$ (1$\to$32) y (32$\to$32), ReLU, BatchNorm & $(32, T, 84)$ & 9\,696 \\
-MaxPool $1{\times}3$ en frecuencia & $(32, T, 28)$ & 0 \\
-Conv $3{\times}3$ (32$\to$64) y (64$\to$64), ReLU, BatchNorm & $(64, T, 28)$ & 55\,680 \\
-MaxPool $1{\times}3$ en frecuencia; aplanar $64\times10$ & $(T, 640)$ & 0 \\
-BiGRU 1 (60 + 60 unidades) & $(T, 120)$ & 252\,720 \\
-BiGRU 2 y 3 (60 + 60 unidades) & $(T, 120)$ & 131\,040 \\
-Lineal 120$\to$5 + sigmoide & $(T, 5)$ & 605 \\
-\midrule
-\textbf{Total} & & \textbf{449\,741} \\
-\bottomrule
-\end{tabular}
-\end{table}
+\paragraph{Parámetros.} La red tiene 449\,741 parámetros en total. Si $T$ es el número de cuadros (100
+por segundo), el espectrograma de entrada mide $T\times84$ y no tiene parámetros. El primer bloque
+convolucional (de 1 a 32 canales y de 32 a 32) suma 9\,696 y entrega 32 mapas de $T\times84$, que el
+primer \emph{max-pooling} reduce a $T\times28$. El segundo bloque (de 32 a 64 canales y de 64 a 64)
+suma 55\,680; tras el segundo \emph{max-pooling} quedan 64 canales por 10 bandas, que se aplanan en 640
+valores por cuadro. La primera GRU bidireccional recibe esos 640 valores y por eso concentra 252\,720
+parámetros, el 56~\% del total; las otras dos reciben solo 120 valores y suman 131\,040 entre ambas. La
+capa lineal final, de 120 a 5 salidas, añade 605.
 
 \paragraph{De las probabilidades a los golpes.} Un cuadro $t$ de la curva $a$ se acepta como golpe de la
 clase $c$ si supera el umbral de su clase, el promedio de los 100~ms anteriores y es máximo local:
@@ -519,23 +505,12 @@ queda más de 30~dB por debajo de la mezcla, es decir, si tiene menos de la mil�
 \label{sec:pasadas}
 En pruebas, pedirle a MuScriptor todos los instrumentos a la vez hacía que etiquetara la canción
 entera como uno solo; pidiéndole uno a la vez, los encuentra. Por eso se hacen tres pasadas sobre la
-mezcla, cada una condicionada por un grupo (tabla~\ref{tab:pasadas}); una pasada se omite si las pistas
-de sus instrumentos están en silencio.
-
-\begin{table}[ht]
-\centering
-\caption{Pasadas de MuScriptor y qué notas se conservan de cada una.}
-\label{tab:pasadas}
-\begin{tabularx}{\linewidth}{lLl}
-\toprule
-\textbf{Pasada} & \textbf{Instrumentos pedidos} & \textbf{Se conserva} \\
-\midrule
-Guitarra & guitarra acústica, eléctrica limpia, eléctrica distorsionada & programas 24--31 \\
-Piano & piano acústico, piano eléctrico & programas 0--7 \\
-Batería y bajo & batería, bajo acústico, bajo eléctrico & golpes de batería y programas 32--39 \\
-\bottomrule
-\end{tabularx}
-\end{table}
+mezcla, cada una condicionada por un grupo de instrumentos, y de cada una se conservan solo las notas de
+ese grupo. La pasada de guitarra pide guitarra acústica, eléctrica limpia y eléctrica distorsionada, y
+conserva los programas General MIDI 24 a 31. La de piano pide piano acústico y piano eléctrico, y
+conserva los programas 0 a 7. La tercera pide batería, bajo acústico y bajo eléctrico, y conserva los
+golpes de batería y los programas 32 a 39. Una pasada se omite si las pistas de sus instrumentos están
+en silencio.
 
 Condicionado a guitarra, el modelo oye el piano como guitarra, y al revés: es el mismo problema que el
 \emph{bleed}, pero dentro del transcriptor. Para corregirlo se compara la energía de cada nota en la CQT
@@ -599,7 +574,7 @@ piano y \emph{pipeline}, y todas pasan.
 \label{sec:bateria}
 
 Esta sección presenta el trabajo del cuaderno de batería ---datos, análisis exploratorio, partición y
-resultados de los niveles~1 y 2--- y después el experimento que compara el nivel~1 con MuScriptor. El
+resultados de los niveles~1 y 2--- y después el experimento que compara ambos niveles con MuScriptor. El
 objetivo es responder si el modelo pequeño y especializado del diseño original es mejor o peor que el
 transcriptor general que terminó usando el sistema.
 
@@ -632,28 +607,12 @@ Partición & 30~\% a prueba, por canción & Por baterista & Oficial: 819/117/123
 \end{tabularx}
 \end{table}
 
-\paragraph{Análisis exploratorio.} La tabla~\ref{tab:golpes} y la figura~\ref{fig:datos} resumen los
-golpes. Los toms son la clase escasa: en MDB solo hay 90 golpes de tom frente a 2\,654 de caja, así que
+\paragraph{Análisis exploratorio.} La figura~\ref{fig:datos} resume los golpes. Los toms son la clase escasa: en MDB solo hay 90 golpes de tom frente a 2\,654 de caja, así que
 su $F_1$ es poco fiable y conviene reportar también el $F_1$ macro. E-GMD es el más denso (8{,}24 golpes
 por segundo, contra 6{,}05 de MDB). Entre el 18 y el 52~\% de los golpes de cada clase coincide a 10~ms o
 menos con otra pieza ---los platillos son los más acompañados---, lo que confirma que el problema es
 multietiqueta. Casi ningún golpe de la misma clase cae a menos de 20~ms de otro, así que combinar picos
 cercanos casi no pierde golpes. En E-GMD la intensidad media va de 57 (bombo) a 92 (toms) sobre 127.
-
-\begin{table}[ht]
-\centering
-\caption{Golpes anotados por clase en los datos del cuaderno.}
-\label{tab:golpes}
-\begin{tabular}{lrrrrrr}
-\toprule
-\textbf{Dataset} & \textbf{BD} & \textbf{SD} & \textbf{TT} & \textbf{HH} & \textbf{CY} & \textbf{Golpes/s} \\
-\midrule
-E-GMD & 35\,177 & 57\,483 & 17\,965 & 50\,360 & 19\,244 & 8{,}24 \\
-MDB & 1\,539 & 2\,654 & 90 & 2\,639 & 1\,002 & 6{,}05 \\
-ENST & 1\,906 & 2\,194 & 604 & 2\,093 & 1\,047 & 6{,}29 \\
-\bottomrule
-\end{tabular}
-\end{table}
 
 \begin{figure}[ht]
 \centering
@@ -772,17 +731,22 @@ baterista que entrena. Con más pistas de validación, o eligiendo el modelo por
 intensidad, el ajuste podría conservarse. El cuaderno guarda el modelo resultante en
 \texttt{models/bateria\_nivel2.pt}.
 
-\subsection{Experimento comparativo: nivel~1 frente a MuScriptor}
+\subsection{Experimento comparativo: niveles~1 y 2 frente a MuScriptor}
 \label{sec:experimento}
-El cuaderno evalúa el nivel~1, pero no dice si el sistema hizo bien en reemplazarlo. Para responderlo se
+El cuaderno evalúa los niveles~1 y 2, pero no dice si el sistema hizo bien en reemplazarlos. Para responderlo se
 comparó con el transcriptor en producción bajo un protocolo común. Se usó MDB-Drums porque es música
 real producida ---el caso de uso--- y porque trae, para cada canción, la pista de solo batería y la
-mezcla completa. Ninguno de los dos modelos se ajustó con estos datos, así que se evalúan las 23
-canciones, además de las 7 de prueba del cuaderno por separado.
+mezcla completa. Los pesos de ningún modelo se ajustaron con estos datos ---el nivel~2 conservó los de
+ADTOF---, así que se evalúan las 23 canciones, además de las 7 de prueba del cuaderno por separado. La
+única excepción son los umbrales del nivel~2, que se calibraron con una validación que incluye 3
+canciones de MDB; para ese modelo, la cifra más limpia es la de las 7 de prueba.
 
 \begin{itemize}[leftmargin=1.5em]
 \item \textbf{Nivel~1 (ADTOF):} el código del cuaderno sin cambios ---modelo, espectrograma, umbrales y
 detección de picos--- con los pesos públicos.
+\item \textbf{Nivel~2:} el mismo código y los mismos pesos, con los umbrales recalibrados (0{,}10, 0{,}10,
+0{,}52, 0{,}12 y 0{,}32 para bombo, caja, toms, hi-hat y platillos). Como el nivel~2 conservó los pesos de
+ADTOF, los umbrales son la única diferencia con el nivel~1.
 \item \textbf{MuScriptor large:} el mismo binario y modelo del sistema, con el audio convertido por la
 misma función del \emph{pipeline}. Sobre la mezcla se hace la pasada real del sistema (batería y bajos)
 y se conservan los golpes; sobre la pista de batería se pide solo batería. Sus notas General MIDI se
@@ -795,9 +759,10 @@ y tiempo de inferencia.
 \end{itemize}
 Por tiempo de cómputo, MuScriptor sobre la pista de solo batería se completó en 17 de las 23 canciones;
 esa condición se compara aparte, sobre esas mismas 17. Los \emph{scripts} están en
-\texttt{docs/report/experimento/} y los resultados por canción en \texttt{docs/report/data/}. El
-resumen de la comparación también quedó en la sección~11 del cuaderno de batería, junto a la evaluación de los niveles~1 y 2. La comparación usa
-el nivel~1 con los umbrales de ADTOF.
+\texttt{docs/report/experimento/} (\texttt{evaluar.py} para el nivel~1 y MuScriptor,
+\texttt{evaluar\_nivel2.py} para el nivel~2) y los resultados por canción en \texttt{docs/report/data/}.
+El resumen de la comparación también quedó en la sección~11 del cuaderno de batería, junto a la
+evaluación de los niveles~1 y 2.
 
 % ======================================================================
 \section{Resultados}
@@ -810,11 +775,22 @@ análisis por canción y por tipo de error, y al final el costo de cómputo.
 \subsection{Comparación global}
 La tabla~\ref{tab:comp} y la figura~\ref{fig:comp} comparan las condiciones sobre las 23 canciones
 (7\,924 golpes anotados). La mejor combinación es la del diseño original: \textbf{ADTOF sobre la pista
-separada por BS-RoFormer SW}, con $F_1$ de 0{,}851 y $F_1$ macro de 0{,}767. Supera incluso a ADTOF sobre
+separada por BS-RoFormer SW}. Con los umbrales del nivel~1 obtiene el mejor $F_1$ (0{,}851), y con los
+del nivel~2, el mejor $F_1$ macro (0{,}784). Con los umbrales del nivel~1 supera incluso a ADTOF sobre
 la pista limpia de solo batería (0{,}844), sobre todo en precisión (0{,}849 contra 0{,}820): el separador
 quita parte del sonido que el modelo confundía con golpes. Sobre la mezcla completa ADTOF baja a 0{,}796,
 y MuScriptor, en la condición real del sistema, queda en \textbf{0{,}739}, con la sensibilidad más baja
 (0{,}711): deja de detectar casi uno de cada tres golpes.
+
+Los umbrales del nivel~2 cambian el equilibrio entre precisión y sensibilidad. Al bajar los de bombo,
+caja y hi-hat, el modelo detecta más golpes (sensibilidad de 0{,}873 contra 0{,}853 sobre la pista
+separada) pero también inventa más (precisión de 0{,}804 contra 0{,}849), y su $F_1$ queda un poco por
+debajo del nivel~1: 0{,}837 sobre la pista separada, 0{,}787 sobre la mezcla e igual (0{,}844) sobre la
+pista de solo batería. En el cuaderno, esos mismos umbrales subían el $F_1$ de MDB de 0{,}742 a 0{,}783,
+pero en 7 canciones; sobre las 23, las falsas alarmas pesan más. Lo que el nivel~2 sí mejora en todas las
+condiciones son los toms, cuyo umbral subió: de 0{,}375 a 0{,}525 sobre la pista separada. Con cualquiera
+de los dos juegos de umbrales, ADTOF sobre la pista separada supera a MuScriptor sobre la mezcla por al
+menos 0{,}098 de $F_1$, e incluso el nivel~2 sobre la mezcla completa (0{,}787) lo supera.
 
 \begin{table}[ht]
 \centering
@@ -835,8 +811,10 @@ cuaderno, con las cinco condiciones.}
 \end{figure}
 
 Por clase (figura~\ref{fig:clases}), ADTOF es mejor en bombo, caja, hi-hat y platillos sobre la pista
-separada. MuScriptor solo gana en toms (0{,}488 contra 0{,}375), una clase con apenas 90 golpes en todo
-MDB. La diferencia más grande está en platillos: 0{,}851 contra 0{,}594.
+separada, con ambos juegos de umbrales. Frente al nivel~1, MuScriptor solo gana en toms (0{,}488 contra
+0{,}375), una clase con apenas 90 golpes en todo MDB; con los umbrales del nivel~2 esa ventaja desaparece
+(0{,}525 sobre la pista separada y 0{,}551 sobre la mezcla). La diferencia más grande está en platillos:
+0{,}851 contra 0{,}594.
 
 \begin{figure}[ht]
 \centering
@@ -845,9 +823,9 @@ MDB. La diferencia más grande está en platillos: 0{,}851 contra 0{,}594.
 \label{fig:clases}
 \end{figure}
 
-Con la misma pista de solo batería para ambos (tabla~\ref{tab:drum17}), las dos redes quedan cerca:
-ADTOF obtiene 0{,}840 y MuScriptor 0{,}819 en $F_1$ micro, y MuScriptor gana en $F_1$ macro (0{,}785 contra
-0{,}734) gracias a los toms. Es decir, MuScriptor sabe transcribir batería; lo que pierde es la capacidad
+Con la misma pista de solo batería para todos (tabla~\ref{tab:drum17}), las redes quedan cerca: el
+nivel~1 obtiene 0{,}840, el nivel~2 0{,}848 y MuScriptor 0{,}819 en $F_1$ micro, y MuScriptor gana en $F_1$
+macro (0{,}785 contra 0{,}734 y 0{,}762) gracias a los toms. Es decir, MuScriptor sabe transcribir batería; lo que pierde es la capacidad
 de hacerlo dentro de la mezcla, donde el bajo, las guitarras y la voz compiten con ella.
 
 \begin{table}[ht]
@@ -861,14 +839,17 @@ de hacerlo dentro de la mezcla, donde el bajo, las guitarras y la voz compiten c
 \subsection{Reproducción del cuaderno}
 En las 7 canciones de prueba del cuaderno, la evaluación reproduce exactamente la cifra guardada: 2\,018
 golpes acertados, 760 sobrantes y 646 faltantes, $F_1=0{,}742$, con el mismo valor en cada clase
-(tabla~\ref{tab:prueba7}). Eso valida que el experimento usa el mismo modelo, pre-proceso y métrica que el
-cuaderno. En este subconjunto, con mucho jazz, el orden se mantiene: ADTOF sobre la pista separada es el
-mejor (0{,}783) y MuScriptor sobre la mezcla el peor (0{,}694).
+(tabla~\ref{tab:prueba7}). Con los umbrales del nivel~2, la pista de solo batería da 0{,}783, también la
+cifra del cuaderno para MDB (tabla~\ref{tab:n2}). Eso valida que el experimento usa el mismo modelo,
+pre-proceso y métrica que el cuaderno. En este subconjunto, con mucho jazz y que no se usó para calibrar
+ningún umbral, el orden se mantiene: ADTOF sobre la pista separada es el mejor (0{,}783 con el nivel~1 y
+0{,}786 con el nivel~2) y MuScriptor sobre la mezcla el peor (0{,}694). Aquí el nivel~2 sí mejora al
+nivel~1 en las tres entradas, y sobre la mezcla lo hace por casi 0{,}02 (0{,}771 contra 0{,}752).
 
 \begin{table}[ht]
 \centering
-\caption{Las 7 canciones de prueba del cuaderno, en las cinco condiciones. La primera fila coincide
-exactamente con la tabla~\ref{tab:nb}.}
+\caption{Las 7 canciones de prueba del cuaderno, en las ocho condiciones. Las filas de solo batería de
+los niveles~1 y 2 coinciden exactamente con las cifras de MDB de las tablas~\ref{tab:nb} y~\ref{tab:n2}.}
 \label{tab:prueba7}
 \small
 {\setlength{\tabcolsep}{3.5pt}\input{tablas/comparativa_prueba.tex}}
@@ -878,7 +859,9 @@ exactamente con la tabla~\ref{tab:nb}.}
 La figura~\ref{fig:cancion} compara las dos redes canción por canción. Sobre la mezcla, MuScriptor es
 mejor en 9 de las 23; los mayores desacuerdos son canciones de jazz y \emph{rockabilly}. Sobre la pista de
 solo batería, MuScriptor gana en 5 de 17, con diferencias pequeñas salvo en las canciones donde ADTOF
-falla mucho (BebopJazz, Beatles).
+falla mucho (BebopJazz, Beatles). La figura usa el nivel~1; con los umbrales del nivel~2, MuScriptor sobre
+la mezcla gana en 7 de las 23 canciones si ADTOF también recibe la mezcla, y en solo 4 si recibe la pista
+separada.
 
 \begin{figure}[ht]
 \centering
@@ -888,7 +871,7 @@ diagonal son canciones donde gana MuScriptor; los cuadros naranjas son las 7 de 
 \label{fig:cancion}
 \end{figure}
 
-La tabla~\ref{tab:confusion} explica de dónde vienen los fallos sobre la mezcla: para cada golpe anotado
+La tabla~\ref{tab:confusion} explica de dónde vienen los fallos del nivel~1 y de MuScriptor sobre la mezcla: para cada golpe anotado
 que el modelo no detectó, qué clase predijo a 50~ms o menos. Dos patrones destacan. El primero es común
 a ambos modelos: la mayoría de las cajas no detectadas no tienen ninguna predicción cerca. Es probable
 que buena parte sean \emph{notas fantasma} ---golpes de caja muy suaves entre los golpes fuertes---, que
@@ -911,7 +894,7 @@ La diferencia de costo es enorme. ADTOF tiene 449\,741 parámetros; MuScriptor l
 millones, más de 3\,000 veces más. Sobre las 23 mezclas (21{,}8~min de audio), ADTOF tardó 228~s en la CPU
 de una Apple~M2, 0{,}17 veces la duración del audio; MuScriptor tardó 6\,273~s en la GPU de la misma
 máquina, 4{,}8 veces la duración del audio y unas 28 veces más que ADTOF (parte de ese tiempo compartió la
-GPU con la separación). En el sistema la separación se hace de todas formas, así que usar ADTOF sobre la
+GPU con la separación). El nivel~2 es la misma red, así que cuesta lo mismo que ADTOF. En el sistema la separación se hace de todas formas, así que usar ADTOF sobre la
 pista separada no añade ese costo.
 
 % ======================================================================
@@ -935,21 +918,25 @@ a MuScriptor sobre la mezcla por 0{,}112 de $F_1$ (0{,}851 contra 0{,}739), dete
 misma pista limpia, ambos modelos quedan cerca. La ventaja es de \emph{entrada}: un modelo especializado
 que recibe solo la batería separada trabaja en mejores condiciones que un modelo general que tiene que
 encontrarla dentro de la mezcla. El separador, además, le quita a ADTOF falsas alarmas: su precisión sube
-de 0{,}777 en la mezcla a 0{,}849 en la pista separada.
+de 0{,}777 en la mezcla a 0{,}849 en la pista separada. Los umbrales del nivel~2 no cambian esta
+conclusión: con ellos el $F_1$ sobre la pista separada queda en 0{,}837, todavía 0{,}098 por encima de
+MuScriptor, y la única clase en la que MuScriptor ganaba, los toms, pasa a ser también de ADTOF.
 
 La recomendación es volver al diseño original solo para la batería: transcribirla con ADTOF sobre la
-pista de BS-RoFormer SW y conservar MuScriptor para guitarra, piano y bajo. La tercera pasada de
-MuScriptor se seguiría necesitando para el bajo, pero sus golpes de batería se descartarían. MuScriptor
-solo sería mejor en toms, una clase con muy pocos ejemplos en la evaluación.
+pista de BS-RoFormer SW y conservar MuScriptor para guitarra, piano y bajo. Entre los dos juegos de
+umbrales, los del nivel~1 dan el mejor $F_1$ global y los del nivel~2 el mejor $F_1$ macro y más
+sensibilidad; la diferencia es pequeña y conviene decidirla con una validación de música real más grande. La tercera pasada de
+MuScriptor se seguiría necesitando para el bajo, pero sus golpes de batería se descartarían.
 
 \subsection{Validez del experimento}
 Hay cuatro límites. MDB-Drums tiene 23 canciones y solo 90 golpes de tom, así que las cifras de toms son
 poco fiables. No se sabe si MedleyDB, de donde vienen esas canciones, está en los datos de entrenamiento
 de MuScriptor; si lo estuviera, su resultado estaría inflado, lo que refuerza la conclusión. Las cinco
 clases juntan \emph{crash} y \emph{ride}, y hi-hat abierto y cerrado: MuScriptor distingue más piezas, pero
-esa ventaja no se mide aquí. Por último, la comparación usa el nivel~1; los umbrales recalibrados del
-nivel~2, que subieron su $F_1$ en MDB de 0{,}742 a 0{,}783, probablemente ampliarían la ventaja, pero no se
-midieron en este experimento.
+esa ventaja no se mide aquí. Por último, los umbrales del nivel~2 se calibraron con una validación
+que incluye 3 de las 23 canciones de MDB, lo que podría favorecerlo un poco en esa evaluación; aun así
+queda por debajo del nivel~1 en $F_1$ global, y en las 7 canciones de prueba, que no se usaron para
+calibrar nada, el orden entre ADTOF y MuScriptor es el mismo.
 
 % ======================================================================
 \section{Conclusiones}
@@ -962,15 +949,17 @@ límites físicos convierte las notas en tablatura y en partes de piano por mano
 El modelo de batería de nivel~1, la CRNN de ADTOF trabajada en el cuaderno del proyecto, resultó más
 importante de lo que su tamaño sugiere. La evaluación reprodujo exactamente las cifras del cuaderno y,
 comparada con el modelo en producción, mostró que la combinación del diseño original ---separar primero y
-transcribir la batería con un modelo especializado--- obtiene el mejor $F_1$ (0{,}851), por encima de
-MuScriptor sobre la mezcla (0{,}739), con una fracción del costo. Las dos lecciones son que la entrada
+transcribir la batería con un modelo especializado--- obtiene el mejor $F_1$ (0{,}851 con los umbrales
+del nivel~1 y 0{,}837 con los del nivel~2), por encima de MuScriptor sobre la mezcla (0{,}739), con una
+fracción del costo. Las dos lecciones son que la entrada
 importa tanto como el modelo, y que un modelo general de 1{,}4 mil millones de parámetros no reemplaza
 automáticamente a uno especializado de medio millón.
 
 Por eso la arquitectura recomendada es mixta: MuScriptor para los instrumentos con altura, donde no hay
 alternativa propia entrenada, y ADTOF sobre la pista separada para la batería. El nivel~2 muestra que
-recalibrar los umbrales con datos propios sube el $F_1$ de 0{,}713 a 0{,}733 sin cambiar la red, pero su
-cabeza de intensidad todavía no quedó entrenada: lograrlo es el siguiente paso para añadir la intensidad
+recalibrar los umbrales con datos propios sube el $F_1$ de 0{,}713 a 0{,}733 en la partición de prueba sin
+cambiar la red; en las 23 canciones de MDB cambia precisión por sensibilidad y mejora los toms, pero no
+supera al nivel~1 en $F_1$ global. Su cabeza de intensidad todavía no quedó entrenada: lograrlo es el siguiente paso para añadir la intensidad
 de cada golpe, que hoy ningún modelo del sistema predice.
 
 % ======================================================================

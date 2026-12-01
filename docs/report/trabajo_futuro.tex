@@ -4,7 +4,7 @@
 song2game funciona de punta a punta, pero varias piezas todavía se resuelven con reglas, con modelos
 que no se ajustaron a la tarea o simplemente no existen. Esta sección propone primero el cambio de mayor
 impacto ---ajustar un modelo para que aprenda a escribir tablatura---, después lo que falta en batería,
-en la evaluación, en la interfaz y en la infraestructura, y cierra con una tabla que resume todo.
+en la evaluación, en la interfaz y en la infraestructura.
 
 \subsection{Ajuste fino de un modelo para tablatura}
 \label{sec:futuro-tab}
@@ -37,35 +37,8 @@ pasada daría notas y tablatura a la vez, y el modelo podría aprender también 
 piano. Es más ambicioso: necesita GPU y más datos.
 \end{enumerate}
 
-\paragraph{Con qué datos.} La tabla~\ref{tab:datos-tab} resume los conjuntos de datos útiles. GuitarSet es
-la base: se grabó con una pastilla hexafónica, que capta cada cuerda por separado, así que trae la cuerda y
-el traste reales de cada nota. Su límite es que solo tiene guitarra acústica. EGDB añade guitarra eléctrica
-con varios amplificadores, y los conjuntos sintéticos generados a partir de tablaturas de Guitar Pro
-(DadaGP, SynthTab) aportan volumen, géneros variados y técnicas anotadas. Un punto clave del diseño: el
-modelo en producción no escucha guitarras limpias, sino la pista que deja BS-RoFormer SW, con \emph{bleed} y
-ataques suavizados. Por eso los datos de entrenamiento deben mezclarse con otros instrumentos y separarse
-con el mismo modelo antes de entrenar, para que la red aprenda a trabajar con esos defectos. También se
-aplicaría aumento de datos: distorsión, ecualización y reverberación, pero no cambio de altura, porque
-cambiaría la relación entre la nota y su cuerda.
-
-\begin{table}[ht]
-\centering
-\caption{Conjuntos de datos para el ajuste fino de tablatura.}
-\label{tab:datos-tab}
-\small
-\begin{tabularx}{\linewidth}{lLLL}
-\toprule
-\textbf{Dataset} & \textbf{Contenido} & \textbf{Anotación} & \textbf{Uso} \\
-\midrule
-GuitarSet & 360 fragmentos de unos 30~s, 6 guitarristas, guitarra acústica & Cuerda, traste y tiempo por nota (pastilla hexafónica) & Base del entrenamiento y prueba principal \\
-EGDB & Guitarra eléctrica con 5 amplificadores & Notas y cuerdas & Dominio eléctrico y distorsión \\
-DadaGP / SynthTab & Miles de tablaturas de Guitar Pro sintetizadas & Cuerda, traste y técnicas & Preentrenamiento, técnicas y géneros variados \\
-IDMT-SMT-Guitar & Notas y frases aisladas & Técnicas de ejecución & Clasificación de técnicas \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\paragraph{Cómo evaluarlo.} Se separaría GuitarSet por guitarrista, para que la prueba use personas que el
+\paragraph{Cómo evaluarlo.} Se usaría GuitarSet, grabado con una pastilla hexafónica que capta cada
+cuerda por separado y por eso anota la cuerda y el traste reales de cada nota. Se separaría por guitarrista, para que la prueba use personas que el
 modelo nunca escuchó, y se medirían tres cosas: el $F_1$ de tablatura, donde una nota solo cuenta si
 acierta tiempo, altura \emph{y} cuerda; la fracción de notas en la cuerda correcta cuando la altura ya es
 correcta, que aísla el aporte del modelo; y la tocabilidad, con la apertura y los saltos de la mano. La
@@ -77,7 +50,9 @@ tablatura~\cite{gupta2026tart}.
 \subsection{Lo que falta en batería}
 La evaluación de la sección~\ref{sec:resultados} deja dos tareas concretas. La primera es transcribir la
 batería con ADTOF sobre la pista separada en lugar de tomarla de MuScriptor, que en las pruebas sube el $F_1$
-de 0{,}739 a 0{,}851 con una fracción del costo, y usar los umbrales recalibrados del nivel~2. La segunda
+de 0{,}739 a 0{,}851 con una fracción del costo, y elegir sus umbrales: los del nivel~2 suben la
+sensibilidad y los toms, pero en las 23 canciones de MDB bajan la precisión, así que conviene
+recalibrarlos con más música real. La segunda
 es terminar el nivel~2: en la ejecución actual la regla de selección conservó los pesos de ADTOF y la
 cabeza de intensidad quedó sin entrenar (sección~\ref{sec:nivel2}). Hace falta una validación más grande
 y elegir por separado el mejor modelo para golpes y para intensidad, porque hoy todos los golpes se
@@ -107,30 +82,3 @@ Una canción tarda más de una hora en Docker sin GPU. Las opciones son usar las
 con Metal, que en las pruebas de este reporte procesó cada pasada en unas 4{,}8 veces la duración del audio. Además, las tareas viven en memoria y se pierden
 si se reinicia el servidor; falta una cola persistente. Y para cualquier uso fuera del ámbito académico hay
 que resolver las licencias: los pesos de BS-RoFormer SW y MuScriptor no permiten uso comercial.
-
-\subsection{Resumen}
-La tabla~\ref{tab:limites} reúne las limitaciones, su efecto y la mejora propuesta, en orden de prioridad.
-
-\begin{table}[ht]
-\centering
-\caption{Limitaciones conocidas y mejoras propuestas, en orden de prioridad.}
-\label{tab:limites}
-\small
-\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm}LL}
-\toprule
-\textbf{Limitación} & \textbf{Efecto} & \textbf{Mejora} \\
-\midrule
-Tablatura por reglas & La cuerda se elige sin escuchar el audio; no hay técnicas & Ajuste fino de un clasificador de cuerda y técnica con GuitarSet, EGDB y datos sintéticos (sección~\ref{sec:futuro-tab}) \\
-Batería transcrita sobre la mezcla & $F_1$ de 0{,}739 contra 0{,}851 posible & ADTOF sobre la pista separada \\
-Sin intensidad en batería & Todos los golpes con intensidad 100 & Terminar de entrenar e integrar el nivel~2 \\
-Tempo fijo de 120 & Sin compases ni partitura legible & Detección de pulso y compás; exportar MusicXML \\
-Guitarra y piano sin evaluación cuantitativa & La calidad se juzga a oído & Medir con GuitarSet y MAESTRO separados \\
-La interfaz no escucha a quien toca & Sin retroalimentación de la ejecución & Entrada por MIDI o micrófono, con calibración de latencia \\
-Bajo y voz sin vista de práctica & Solo guitarra, piano y batería & Vista de bajo; transcripción de voz \\
-Costo de MuScriptor large & Más de una hora por canción sin GPU & Modelos más chicos, GPU o motor nativo \\
-Tareas en memoria & Se pierden al reiniciar & Cola de tareas persistente \\
-Pesos con licencia no comercial & Solo uso académico & Reentrenar o licenciar \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
